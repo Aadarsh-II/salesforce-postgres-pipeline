@@ -52,7 +52,7 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
         content_length = int(self.headers.get("Content-Length", 0))
         post_body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else ""
 
-        # 1. OAuth2 Token endpoint
+        # 1. OAuth2 Token endpoint (Password and JWT Bearer flow)
         if self.path.startswith("/services/oauth2/token"):
             auth_response = {
                 "access_token": "00D5j00000MockToken!AR8AQMOCK_ACCESS_KEY_EXAMPLE_FOR_DEVELOPMENT",

@@ -1,10 +1,12 @@
 """
-Salesforce to PostgreSQL ETL Pipeline
+Salesforce to PostgreSQL ETL Pipeline (v2.0)
 Orchestrates:
 1. Extraction: Queries Salesforce CRM REST API for business data records (Accounts, Contacts, Opportunities).
    Explicitly skips document and attachment objects (ContentVersion, Attachment, etc.).
 2. Transformation: Cleans fields, converts timestamps, and serializes raw JSON.
-3. Loading: Idempotently upserts records into PostgreSQL.
+3. Loading & History Tracking: Idempotently upserts records into PostgreSQL while automatically
+   detecting field-level diffs and logging them to `sf_field_history`.
+4. Run Logging & Notifications: Records run details to `sf_sync_history` and emits webhook alerts.
 """
 
 import json
@@ -12,13 +14,20 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 
-from db import DatabaseManager, sf_accounts, sf_contacts, sf_opportunities
+from db import (
+    DatabaseManager,
+    sf_accounts,
+    sf_contacts,
+    sf_opportunities,
+    sf_field_history,
+    sf_sync_history,
+)
 from salesforce_client import SalesforceClient
+from webhook import WebhookNotifier
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -26,14 +35,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ETLPipeline")
 
-# Load environment configuration
 load_dotenv()
 
 def parse_sf_timestamp(val):
     if not val:
         return None
     try:
-        # Salesforce timestamps: "2026-01-15T10:30:00.000+0000" or ISO format
         clean_val = val.replace("+0000", "+00:00")
         return datetime.fromisoformat(clean_val)
     except Exception:
@@ -98,13 +105,17 @@ class SalesforceETLPipeline:
             username=os.getenv("SALESFORCE_USERNAME"),
             password=os.getenv("SALESFORCE_PASSWORD"),
             security_token=os.getenv("SALESFORCE_SECURITY_TOKEN"),
+            auth_method=os.getenv("AUTH_METHOD", "password"),
+            jwt_key_file=os.getenv("SALESFORCE_JWT_KEY_FILE"),
+            jwt_key_pem=os.getenv("SALESFORCE_JWT_KEY_PEM"),
             api_version=os.getenv("SALESFORCE_API_VERSION", "v59.0"),
             use_mock=use_mock
         )
 
         self.db_manager = DatabaseManager(db_url)
+        self.notifier = WebhookNotifier()
 
-    def sync_accounts(self) -> int:
+    def sync_accounts(self) -> tuple:
         logger.info("Extracting Accounts from Salesforce REST API...")
         soql = (
             "SELECT Id, Name, Type, Industry, AnnualRevenue, Phone, Website, "
@@ -115,11 +126,11 @@ class SalesforceETLPipeline:
         logger.info(f"Extracted {len(raw_records)} Account records.")
 
         transformed = [transform_account(r) for r in raw_records]
-        count = self.db_manager.upsert_records(sf_accounts, transformed)
-        logger.info(f"Upserted {count} Accounts into database.")
-        return count
+        upserted, diffs = self.db_manager.upsert_records_with_history(sf_accounts, "Account", transformed)
+        logger.info(f"Upserted {upserted} Accounts (logged {diffs} field changes).")
+        return upserted, diffs
 
-    def sync_contacts(self) -> int:
+    def sync_contacts(self) -> tuple:
         logger.info("Extracting Contacts from Salesforce REST API...")
         soql = (
             "SELECT Id, AccountId, FirstName, LastName, Title, Email, Phone, "
@@ -130,11 +141,11 @@ class SalesforceETLPipeline:
         logger.info(f"Extracted {len(raw_records)} Contact records.")
 
         transformed = [transform_contact(r) for r in raw_records]
-        count = self.db_manager.upsert_records(sf_contacts, transformed)
-        logger.info(f"Upserted {count} Contacts into database.")
-        return count
+        upserted, diffs = self.db_manager.upsert_records_with_history(sf_contacts, "Contact", transformed)
+        logger.info(f"Upserted {upserted} Contacts (logged {diffs} field changes).")
+        return upserted, diffs
 
-    def sync_opportunities(self) -> int:
+    def sync_opportunities(self) -> tuple:
         logger.info("Extracting Opportunities from Salesforce REST API...")
         soql = (
             "SELECT Id, AccountId, Name, StageName, Amount, Probability, CloseDate, "
@@ -145,36 +156,93 @@ class SalesforceETLPipeline:
         logger.info(f"Extracted {len(raw_records)} Opportunity records.")
 
         transformed = [transform_opportunity(r) for r in raw_records]
-        count = self.db_manager.upsert_records(sf_opportunities, transformed)
-        logger.info(f"Upserted {count} Opportunities into database.")
-        return count
+        upserted, diffs = self.db_manager.upsert_records_with_history(sf_opportunities, "Opportunity", transformed)
+        logger.info(f"Upserted {upserted} Opportunities (logged {diffs} field changes).")
+        return upserted, diffs
 
     def run(self):
+        started_at = datetime.now(timezone.utc)
         start_time = time.time()
         logger.info("==========================================")
-        logger.info("Starting Salesforce -> Database ETL Sync")
+        logger.info("Starting Salesforce -> Database ETL Sync (v2.0)")
         logger.info("==========================================")
 
-        # 1. Initialize schema
-        self.db_manager.init_schema()
+        acc_count = con_count = opp_count = total_diffs = 0
 
-        # 2. Authenticate
-        self.sf_client.authenticate()
+        try:
+            # 1. Initialize schema
+            self.db_manager.init_schema()
 
-        # 3. Synchronize core CRM data
-        # Note: Document/Attachment objects are intentionally excluded
-        acc_count = self.sync_accounts()
-        con_count = self.sync_contacts()
-        opp_count = self.sync_opportunities()
+            # 2. Authenticate
+            self.sf_client.authenticate()
 
-        elapsed = time.time() - start_time
-        logger.info("==========================================")
-        logger.info("ETL Sync Completed Successfully!")
-        logger.info(f" - Accounts Synced:      {acc_count}")
-        logger.info(f" - Contacts Synced:      {con_count}")
-        logger.info(f" - Opportunities Synced: {opp_count}")
-        logger.info(f" - Total Time:           {elapsed:.2f}s")
-        logger.info("==========================================")
+            # 3. Synchronize core CRM data
+            acc_count, acc_diffs = self.sync_accounts()
+            con_count, con_diffs = self.sync_contacts()
+            opp_count, opp_diffs = self.sync_opportunities()
+
+            total_diffs = acc_diffs + con_diffs + opp_diffs
+            completed_at = datetime.now(timezone.utc)
+            duration = time.time() - start_time
+
+            # 4. Record execution to sf_sync_history
+            self.db_manager.log_sync_run(
+                status="SUCCESS",
+                started_at=started_at,
+                completed_at=completed_at,
+                accounts_synced=acc_count,
+                contacts_synced=con_count,
+                opportunities_synced=opp_count,
+                history_changes_logged=total_diffs
+            )
+
+            # 5. Send Webhook Notification
+            metrics = {
+                "status": "SUCCESS",
+                "duration_seconds": duration,
+                "accounts_synced": acc_count,
+                "contacts_synced": con_count,
+                "opportunities_synced": opp_count,
+                "history_changes_logged": total_diffs
+            }
+            self.notifier.send_notification("SUCCESS", metrics)
+
+            logger.info("==========================================")
+            logger.info("ETL Sync Completed Successfully!")
+            logger.info(f" - Accounts Synced:      {acc_count}")
+            logger.info(f" - Contacts Synced:      {con_count}")
+            logger.info(f" - Opportunities Synced: {opp_count}")
+            logger.info(f" - History Diffs Logged: {total_diffs}")
+            logger.info(f" - Total Time:           {duration:.2f}s")
+            logger.info("==========================================")
+            return metrics
+
+        except Exception as e:
+            completed_at = datetime.now(timezone.utc)
+            duration = time.time() - start_time
+            logger.error(f"ETL Sync Failed: {e}", exc_info=True)
+
+            self.db_manager.log_sync_run(
+                status="FAILED",
+                started_at=started_at,
+                completed_at=completed_at,
+                accounts_synced=acc_count,
+                contacts_synced=con_count,
+                opportunities_synced=opp_count,
+                history_changes_logged=total_diffs,
+                error_message=str(e)
+            )
+
+            metrics = {
+                "status": "FAILED",
+                "duration_seconds": duration,
+                "accounts_synced": acc_count,
+                "contacts_synced": con_count,
+                "opportunities_synced": opp_count,
+                "history_changes_logged": total_diffs
+            }
+            self.notifier.send_notification("FAILED", metrics, error_message=str(e))
+            raise
 
 if __name__ == "__main__":
     pipeline = SalesforceETLPipeline()

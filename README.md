@@ -1,24 +1,49 @@
-# Salesforce CRM to PostgreSQL Data Pipeline
+# Salesforce CRM to PostgreSQL Data Pipeline (v2.0)
 
-A modular Python-based ETL pipeline designed to extract CRM business data (Accounts, Contacts, Opportunities) from Salesforce using RESTful APIs and store them idempotently in a local PostgreSQL database.
+A production-ready, modular Python ETL pipeline designed to extract CRM business data (Accounts, Contacts, Opportunities) from Salesforce via RESTful APIs and store them idempotently in a local PostgreSQL database.
 
 Documents, files, and binary attachments are strictly excluded to keep the pipeline fast, lightweight, and focused purely on structured relational CRM data.
 
 ---
 
-## Features
+## What's New in v2.0
 
-- **Salesforce REST API Integration**:
-  - OAuth 2.0 Password Flow / Connected App authorization.
-  - SOQL query execution with automatic pagination handling (`nextRecordsUrl`).
-  - Strict data-only filtering (excludes `Attachment`, `ContentVersion`, and binary blobs).
-- **PostgreSQL Database Storage**:
-  - Structured schemas for `sf_accounts`, `sf_contacts`, and `sf_opportunities`.
-  - Idempotent upserts (`ON CONFLICT (id) DO UPDATE ...`) preventing duplicate records on subsequent runs.
-  - Automatic zero-config fallback to SQLite if PostgreSQL service is not yet running locally.
-- **Ready-to-Use Mock Salesforce REST API**:
-  - Fully functional local mock server (`mock_salesforce_api.py`) simulating Salesforce OAuth and SOQL REST endpoints.
-  - Includes a dummy CRM data generator (`seed_data.py`) for instant offline development and testing.
+- 📜 **Change History & Audit Trail (`sf_field_history`)**: Automatically detects field-level diffs on each sync run and logs old vs. new values with timestamps.
+- ⏱️ **Pipeline Execution History (`sf_sync_history`)**: Records each pipeline execution's duration, status, records synced, and history changes.
+- 🔐 **OAuth 2.0 JWT Bearer Token Flow (RFC 7523)**: Enterprise-grade certificate-based authentication for headless server-to-server integration without password expiration issues.
+- 🔔 **Webhook Alerting (`webhook.py`)**: Real-time notifications for Slack, Discord, and custom webhooks reporting sync status and metrics.
+- ⏰ **Configurable Sync Scheduler (`scheduler.py`)**: Runs recurring syncs on an interval (e.g. every 15 minutes) with graceful shutdown handling.
+
+---
+
+## System Architecture
+
+```
+ ┌────────────────────────────────────────────────────────┐
+ │ Salesforce CRM (Real Org or Local Mock REST Server)    │
+ │   - Standard SObjects: Account, Contact, Opportunity   │
+ │   - OAuth 2.0 Auth: Username/Password OR JWT Bearer    │
+ │   - REST Query API: /services/data/v59.0/query         │
+ └──────────────────────────┬─────────────────────────────┘
+                            │ REST API (JSON)
+                            ▼
+ ┌────────────────────────────────────────────────────────┐
+ │ Python ETL & Transformation Engine                     │
+ │   - salesforce_client.py (OAuth2, SOQL query, paging)  │
+ │   - pipeline.py (Batching, field mapping, cleaning)    │
+ │   - scheduler.py (Configurable periodic sync interval) │
+ │   - webhook.py (Slack / Discord / HTTP alerts)         │
+ └──────────────────────────┬─────────────────────────────┘
+                            │ SQL Upsert + History Diffs
+                            ▼
+ ┌────────────────────────────────────────────────────────┐
+ │ Local Relational Database (PostgreSQL / SQLite)        │
+ │   - sf_accounts, sf_contacts, sf_opportunities         │
+ │   - sf_field_history (field-by-field audit trail)      │
+ │   - sf_sync_history (execution run metrics)            │
+ │   - Persistent Docker Volume (postgres_data)           │
+ └────────────────────────────────────────────────────────┘
+```
 
 ---
 
@@ -26,45 +51,85 @@ Documents, files, and binary attachments are strictly excluded to keep the pipel
 
 ```
 salesforce-postgres-pipeline/
-├── requirements.txt            # Python dependencies (requests, sqlalchemy, psycopg2-binary, etc.)
 ├── Dockerfile                  # Container definition for pipeline and mock services
-├── docker-compose.yml          # Multi-container orchestration (PostgreSQL + Mock API + Pipeline)
+├── docker-compose.yml          # Multi-container stack (PostgreSQL + Mock API + Pipeline)
 ├── .dockerignore               # Docker build exclusions
 ├── .env.example                # Template for environment variables
 ├── .env                        # Local configuration
+├── requirements.txt            # Python dependencies (requests, sqlalchemy, pyjwt, psycopg2-binary)
+├── pipeline.py                 # Core ETL pipeline orchestrator
+├── scheduler.py                # Periodic sync scheduler with graceful shutdown
+├── webhook.py                  # Webhook alerting module (Slack, Discord, generic HTTP)
+├── salesforce_client.py        # Salesforce REST client (Password & JWT Bearer flows)
+├── db.py                       # SQLAlchemy database layer, history diffs, and upserts
 ├── mock_salesforce_api.py      # Standalone Mock Salesforce REST server (OAuth + SOQL)
 ├── seed_data.py                # Dummy CRM Account, Contact, and Opportunity generator
-├── salesforce_client.py        # Salesforce REST API client (OAuth2, queries, pagination)
-├── db.py                       # SQLAlchemy database layer with idempotent upserts
-├── pipeline.py                 # Core ETL pipeline orchestrator
+├── generate_jwt_keys.sh        # RSA keypair & certificate generator for JWT auth
 ├── setup_postgres.sh           # Automated PostgreSQL installer and setup for macOS
-├── test_pipeline.py            # End-to-end automated test suite
+├── test_pipeline.py            # Automated test suite (6 end-to-end tests)
 └── salesforce_mock_data.json   # Seeded dummy CRM data
 ```
 
 ---
 
+## Database Schemas & History Tracking
+
+### Core Data Tables
+- **`sf_accounts`**: Stores account business data (id, name, type, industry, annual_revenue, phone, website, billing_city, etc.)
+- **`sf_contacts`**: Stores related contacts (id, account_id, first_name, last_name, email, phone, title)
+- **`sf_opportunities`**: Stores sales deals (id, account_id, name, stage_name, amount, probability, close_date)
+
+### Audit & History Tables
+- **`sf_field_history`**: Tracks exact field changes over time:
+  ```sql
+  id SERIAL PRIMARY KEY,
+  object_type VARCHAR(50),    -- 'Account', 'Contact', 'Opportunity'
+  record_id VARCHAR(18),      -- Salesforce Record ID
+  field_name VARCHAR(100),    -- e.g. 'annual_revenue', 'stage_name'
+  old_value TEXT,             -- Previous value
+  new_value TEXT,             -- Updated value
+  changed_at TIMESTAMPTZ,     -- Salesforce LastModifiedDate
+  synced_at TIMESTAMPTZ       -- Timestamp logged to database
+  ```
+- **`sf_sync_history`**: Tracks pipeline execution runs:
+  ```sql
+  id SERIAL PRIMARY KEY,
+  status VARCHAR(20),         -- 'SUCCESS', 'FAILED'
+  started_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  duration_seconds FLOAT,
+  accounts_synced INT,
+  contacts_synced INT,
+  opportunities_synced INT,
+  history_changes_logged INT,
+  error_message TEXT
+  ```
+
+---
+
 ## Running with Docker (Recommended)
 
-Run the entire stack (PostgreSQL database with persistent local storage, mock Salesforce API, and ETL pipeline) in Docker containers with a single command:
+Run the entire stack in isolated containers with persistent PostgreSQL storage:
 
 ```bash
-# Start PostgreSQL, Mock Salesforce API, and run the ETL pipeline
+# Build and launch PostgreSQL, Mock Salesforce API, and Scheduler
 docker compose up --build
 ```
 
-The database volume `postgres_data` ensures that all extracted CRM data is saved persistently on your local machine even when containers stop.
+- PostgreSQL runs with a persistent volume (`postgres_data`), ensuring data survives container restarts.
+- To run a one-time sync instead of the scheduler:
+  ```bash
+  docker compose run --rm pipeline python pipeline.py
+  ```
 
-To inspect data inside the PostgreSQL container:
+To query the database inside Docker:
 ```bash
-docker compose exec postgres psql -U postgres -d salesforce_crm -c "SELECT id, name, industry, annual_revenue FROM sf_accounts;"
+docker compose exec postgres psql -U postgres -d salesforce_crm -c "SELECT * FROM sf_field_history ORDER BY id DESC LIMIT 10;"
 ```
 
 ---
 
-## Quick Start (Offline / Mock Mode)
-
-You can run and test the complete pipeline immediately without waiting for a Salesforce account:
+## Local Development (Without Docker)
 
 ### 1. Set Up Virtual Environment & Dependencies
 ```bash
@@ -78,14 +143,18 @@ pip install -r requirements.txt
 python seed_data.py
 ```
 
-### 3. Start Mock Salesforce REST Server (in background or separate terminal)
+### 3. Start Mock Salesforce REST Server
 ```bash
 python mock_salesforce_api.py &
 ```
 
-### 4. Run the ETL Pipeline
+### 4. Run the Pipeline
 ```bash
+# Run one-off sync
 python pipeline.py
+
+# Or run on periodic schedule
+python scheduler.py
 ```
 
 ### 5. Run Automated Tests
@@ -95,69 +164,64 @@ python test_pipeline.py
 
 ---
 
-## Setting Up PostgreSQL Locally
+## Webhook Notifications
 
-If you don't already have PostgreSQL running on your Mac:
+To receive sync alerts in Slack or Discord, set `WEBHOOK_URL` in your `.env` file:
 
-```bash
-# Automated setup (installs PostgreSQL 16 via Homebrew, starts service, creates salesforce_crm database)
-./setup_postgres.sh
-```
-
-Or manually:
-```bash
-brew install postgresql@16
-brew services start postgresql@16
-createdb salesforce_crm
-```
-
-Update your `.env` file:
-```ini
-DATABASE_URL=postgresql://<your_username>@localhost:5432/salesforce_crm
-```
+- **Slack**: Create an Incoming Webhook in your Slack workspace and paste the URL:
+  ```ini
+  WEBHOOK_URL=https://hooks.slack.com/services/YOUR_WORKSPACE/YOUR_CHANNEL/YOUR_SECRET_TOKEN
+  ```
+- **Discord**: Create a Webhook in Channel Settings -> Integrations and paste the URL:
+  ```ini
+  WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_WEBHOOK_TOKEN
+  ```
+- **Custom / Generic**: Any URL accepting JSON `POST` requests.
 
 ---
 
-## Connecting to a Real Salesforce Account
+## Authentication: Password Flow vs. JWT Bearer Flow
 
-To connect this pipeline to a real Salesforce instance:
-
-### Step 1: Get a Free Salesforce Developer Edition Org
-1. Sign up for a free developer account at [https://developer.salesforce.com/signup](https://developer.salesforce.com/signup).
-2. Complete email verification and set your password.
-
-### Step 2: Create a Connected App in Salesforce
-1. Go to **Setup** (gear icon in top right) -> **App Manager**.
-2. Click **New Connected App**.
-3. Fill in:
-   - **Connected App Name**: `Data Pipeline Integration`
-   - **Contact Email**: your email
-   - Check **Enable OAuth Settings**
-   - **Callback URL**: `https://login.salesforce.com/services/oauth2/success` (or `http://localhost:8001/callback`)
-   - **Selected OAuth Scopes**: `Manage user data via APIs (api)`, `Perform requests at any time (refresh_token, offline_access)`
-4. Save the Connected App (wait ~2-5 minutes for it to activate).
-5. Click **Manage Consumer Details** to view and copy your:
-   - **Consumer Key** (`SALESFORCE_CLIENT_ID`)
-   - **Consumer Secret** (`SALESFORCE_CLIENT_SECRET`)
-
-### Step 3: Get Your Security Token
-1. Click your user avatar in the top right -> **Settings**.
-2. Navigate to **My Personal Information** -> **Reset My Security Token**.
-3. Check your email for the new security token.
-
-### Step 4: Update `.env`
-Edit your `.env` file:
+### Method 1: OAuth 2.0 Username-Password Flow (Default)
+In `.env`:
 ```ini
-USE_MOCK_SALESFORCE=false
+AUTH_METHOD=password
 SALESFORCE_LOGIN_URL=https://login.salesforce.com
-SALESFORCE_CLIENT_ID=your_consumer_key_here
-SALESFORCE_CLIENT_SECRET=your_consumer_secret_here
-SALESFORCE_USERNAME=your_salesforce_username
-SALESFORCE_PASSWORD=your_salesforce_password
-SALESFORCE_SECURITY_TOKEN=your_security_token_here
+SALESFORCE_CLIENT_ID=your_connected_app_client_id
+SALESFORCE_CLIENT_SECRET=your_connected_app_client_secret
+SALESFORCE_USERNAME=your_username@developer.org
+SALESFORCE_PASSWORD=your_password
+SALESFORCE_SECURITY_TOKEN=your_security_token
 ```
 
-### Step 5: Run the Pipeline against Real Salesforce
-```bash
-python pipeline.py
-```
+### Method 2: OAuth 2.0 JWT Bearer Flow (Enterprise / Headless)
+This method signs requests with an RSA certificate. It never expires and does not require security tokens or passwords.
+
+1. Generate RSA keypair:
+   ```bash
+   ./generate_jwt_keys.sh
+   ```
+2. In Salesforce Setup:
+   - Go to **App Manager** -> Edit your Connected App.
+   - Check **Use digital signatures** and upload `server.crt`.
+   - Under **Manage** -> **Edit Policies**, set **Permitted Users** to *"Admin approved users are pre-authorized"*.
+   - Assign your profile or a permission set to the app.
+3. In `.env`:
+   ```ini
+   AUTH_METHOD=jwt
+   SALESFORCE_LOGIN_URL=https://login.salesforce.com
+   SALESFORCE_CLIENT_ID=your_connected_app_consumer_key
+   SALESFORCE_USERNAME=your_username@developer.org
+   SALESFORCE_JWT_KEY_FILE=server.key
+   ```
+
+---
+
+## Connecting to a Real Salesforce Developer Account
+
+1. Sign up for a free developer account at [https://developer.salesforce.com/signup](https://developer.salesforce.com/signup).
+2. Go to **Setup** -> **App Manager** -> **New Connected App**.
+3. Enable OAuth settings, grant `api` and `refresh_token, offline_access` scopes.
+4. Copy your Consumer Key and Consumer Secret into `.env`.
+5. Set `USE_MOCK_SALESFORCE=false` in `.env`.
+6. Run `python pipeline.py`.
