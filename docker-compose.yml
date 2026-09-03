@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  # Local PostgreSQL database where CRM data is saved
+  postgres:
+    image: postgres:16-alpine
+    container_name: sf_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-salesforce_crm}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-salesforce_crm}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Standalone Mock Salesforce REST API server for offline testing
+  mock-salesforce:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sf_mock_api
+    restart: unless-stopped
+    command: ["python", "mock_salesforce_api.py"]
+    ports:
+      - "8001:8001"
+    environment:
+      - MOCK_PORT=8001
+      - MOCK_HOST=0.0.0.0
+
+  # Salesforce to PostgreSQL ETL Pipeline container
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sf_pipeline
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-salesforce:
+        condition: service_started
+    environment:
+      - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
+      - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
+      - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
+      - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID:-}
+      - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET:-}
+      - SALESFORCE_USERNAME=${SALESFORCE_USERNAME:-}
+      - SALESFORCE_PASSWORD=${SALESFORCE_PASSWORD:-}
+      - SALESFORCE_SECURITY_TOKEN=${SALESFORCE_SECURITY_TOKEN:-}
+      - SALESFORCE_API_VERSION=${SALESFORCE_API_VERSION:-v59.0}
+
+volumes:
+  # Persistent volume on host machine so database is saved across restarts
+  postgres_data:
+    driver: local

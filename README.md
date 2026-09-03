@@ -27,6 +27,9 @@ Documents, files, and binary attachments are strictly excluded to keep the pipel
 ```
 salesforce-postgres-pipeline/
 ├── requirements.txt            # Python dependencies (requests, sqlalchemy, psycopg2-binary, etc.)
+├── Dockerfile                  # Container definition for pipeline and mock services
+├── docker-compose.yml          # Multi-container orchestration (PostgreSQL + Mock API + Pipeline)
+├── .dockerignore               # Docker build exclusions
 ├── .env.example                # Template for environment variables
 ├── .env                        # Local configuration
 ├── mock_salesforce_api.py      # Standalone Mock Salesforce REST server (OAuth + SOQL)
@@ -37,6 +40,24 @@ salesforce-postgres-pipeline/
 ├── setup_postgres.sh           # Automated PostgreSQL installer and setup for macOS
 ├── test_pipeline.py            # End-to-end automated test suite
 └── salesforce_mock_data.json   # Seeded dummy CRM data
+```
+
+---
+
+## Running with Docker (Recommended)
+
+Run the entire stack (PostgreSQL database with persistent local storage, mock Salesforce API, and ETL pipeline) in Docker containers with a single command:
+
+```bash
+# Start PostgreSQL, Mock Salesforce API, and run the ETL pipeline
+docker compose up --build
+```
+
+The database volume `postgres_data` ensures that all extracted CRM data is saved persistently on your local machine even when containers stop.
+
+To inspect data inside the PostgreSQL container:
+```bash
+docker compose exec postgres psql -U postgres -d salesforce_crm -c "SELECT id, name, industry, annual_revenue FROM sf_accounts;"
 ```
 
 ---

@@ -169,10 +169,12 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
 
         self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])
 
-def run_server(port=PORT):
-    server_address = ("127.0.0.1", port)
+HOST = os.environ.get("MOCK_HOST", "0.0.0.0")
+
+def run_server(port=PORT, host=HOST):
+    server_address = (host, port)
     httpd = HTTPServer(server_address, MockSalesforceHandler)
-    print(f"Mock Salesforce REST API server running on http://127.0.0.1:{port}")
+    print(f"Mock Salesforce REST API server running on http://{host}:{port}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
