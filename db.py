@@ -124,7 +124,10 @@ class DatabaseManager:
 
     def _init_engine(self, db_url: str):
         try:
-            engine = create_engine(db_url, pool_pre_ping=True)
+            extra_args = {}
+            if "postgresql" in db_url:
+                extra_args["connect_args"] = {"connect_timeout": 3}
+            engine = create_engine(db_url, pool_pre_ping=True, **extra_args)
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             logger.info(f"Connected to database successfully ({db_url.split('@')[-1] if '@' in db_url else db_url})")

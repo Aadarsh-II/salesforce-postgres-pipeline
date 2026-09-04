@@ -7,6 +7,8 @@ Simulates standard Salesforce REST endpoints for local testing:
 - GET /services/data/v{version}/sobjects/{SObjectName}/{Id}
 """
 
+import csv
+import io
 import json
 import re
 import urllib.parse
@@ -16,6 +18,9 @@ import os
 
 PORT = int(os.environ.get("MOCK_PORT", 8001))
 DATA_FILE = os.path.join(os.path.dirname(__file__), "salesforce_mock_data.json")
+
+# In-memory storage for Mock Bulk API 2.0 Jobs
+mock_bulk_jobs = {}
 
 def load_data():
     if os.path.exists(DATA_FILE):
@@ -99,6 +104,44 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             self._send_json(201, {"id": new_id, "success": True, "errors": []})
             return
 
+        # 3. Bulk API 2.0 Create Query Job: POST /services/data/vXX.X/jobs/query
+        if "/services/data/" in self.path and self.path.endswith("/jobs/query"):
+            try:
+                body_data = json.loads(post_body) if post_body else {}
+            except Exception:
+                self._send_json(400, [{"message": "Invalid JSON", "errorCode": "JSON_PARSER_ERROR"}])
+                return
+
+            soql = body_data.get("query", "")
+            from_match = re.search(r"\bFROM\s+([A-Za-z0-9_]+)", soql, re.IGNORECASE)
+            obj_name = from_match.group(1) if from_match else "Account"
+
+            fields = []
+            select_match = re.search(r"SELECT\s+(.*?)\s+FROM", soql, re.IGNORECASE)
+            if select_match:
+                fields = [f.strip() for f in select_match.group(1).split(",") if f.strip()]
+
+            job_id = f"7505j00000Mock{len(mock_bulk_jobs)+1:04d}{int(datetime.now(timezone.utc).timestamp())%10000:04d}AAA"
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+
+            job_record = {
+                "id": job_id,
+                "operation": "query",
+                "object": obj_name,
+                "createdDate": now_iso,
+                "state": "JobComplete",
+                "concurrencyMode": "Parallel",
+                "contentType": "CSV",
+                "apiVersion": 59.0,
+                "lineEnding": "LF",
+                "columnDelimiter": "COMMA",
+                "query": soql,
+                "fields": fields
+            }
+            mock_bulk_jobs[job_id] = job_record
+            self._send_json(200, job_record)
+            return
+
         self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])
 
     def do_GET(self):
@@ -108,7 +151,7 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             return
 
         # 2. SOQL Query endpoint: GET /services/data/vXX.X/query?q=...
-        if "/services/data/" in self.path and "/query" in self.path:
+        if "/services/data/" in self.path and "/jobs/query" not in self.path and "/query" in self.path:
             parsed = urllib.parse.urlparse(self.path)
             query_params = urllib.parse.parse_qs(parsed.query)
 
@@ -165,6 +208,70 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
                     self._send_json(200, rec)
                     return
             self._send_json(404, [{"message": f"Provided id {record_id} does not exist", "errorCode": "NOT_FOUND"}])
+            return
+
+        # 4. Bulk API 2.0 Get Query Results: GET /services/data/vXX.X/jobs/query/{jobId}/results
+        bulk_results_match = re.search(r"/services/data/v[\d\.]+/jobs/query/([A-Za-z0-9_]+)/results", self.path)
+        if bulk_results_match:
+            job_id = bulk_results_match.group(1)
+            job = mock_bulk_jobs.get(job_id)
+            if not job:
+                self._send_json(404, [{"message": f"Job {job_id} not found", "errorCode": "NOT_FOUND"}])
+                return
+
+            crm_data = load_data()
+            records = crm_data.get(job["object"], [])
+            fields = job.get("fields") or []
+            if not fields and records:
+                fields = [k for k in records[0].keys() if k != "attributes"]
+
+            # Generate standard RFC 4180 CSV
+            output = io.StringIO()
+            writer = csv.writer(output, lineterminator="\n")
+            writer.writerow(fields)
+            for rec in records:
+                row = [rec.get(f, "") for f in fields]
+                writer.writerow(row)
+
+            csv_data = output.getvalue().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Length", str(len(csv_data)))
+            self.send_header("Sforce-Locator", "null")
+            self.end_headers()
+            self.wfile.write(csv_data)
+            return
+
+        # 5. Bulk API 2.0 Get Job Status: GET /services/data/vXX.X/jobs/query/{jobId}
+        bulk_status_match = re.search(r"/services/data/v[\d\.]+/jobs/query/([A-Za-z0-9_]+)$", self.path)
+        if bulk_status_match:
+            job_id = bulk_status_match.group(1)
+            job = mock_bulk_jobs.get(job_id)
+            if not job:
+                self._send_json(404, [{"message": f"Job {job_id} not found", "errorCode": "NOT_FOUND"}])
+                return
+
+            crm_data = load_data()
+            records = crm_data.get(job["object"], [])
+            status_resp = {
+                **job,
+                "numberRecordsProcessed": len(records),
+                "retries": 0,
+                "totalProcessingTime": 25
+            }
+            self._send_json(200, status_resp)
+            return
+
+        self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])
+
+    def do_DELETE(self):
+        # Bulk API 2.0 Delete/Abort Job: DELETE /services/data/vXX.X/jobs/query/{jobId}
+        bulk_del_match = re.search(r"/services/data/v[\d\.]+/jobs/query/([A-Za-z0-9_]+)$", self.path)
+        if bulk_del_match:
+            job_id = bulk_del_match.group(1)
+            mock_bulk_jobs.pop(job_id, None)
+            self.send_response(204)
+            self.end_headers()
             return
 
         self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])

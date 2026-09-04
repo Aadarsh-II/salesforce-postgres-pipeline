@@ -8,6 +8,8 @@ Documents, files, and binary attachments are strictly excluded to keep the pipel
 
 ## What's New in v2.0
 
+- ⚡ **Pipeline Studio Web UI (`run_ui.sh` / `web_server.py`)**: Databricks-inspired modern dark web workspace to manage connections, trigger integration runs with real-time logs, and explore CRM data using an interactive SQL query workbench.
+- 📦 **Salesforce Bulk API 2.0 Support**: Asynchronous query processing streaming RFC 4180 CSV records for high-volume enterprise datasets, avoiding REST pagination timeouts and saving API quota.
 - 📜 **Change History & Audit Trail (`sf_field_history`)**: Automatically detects field-level diffs on each sync run and logs old vs. new values with timestamps.
 - ⏱️ **Pipeline Execution History (`sf_sync_history`)**: Records each pipeline execution's duration, status, records synced, and history changes.
 - 🔐 **OAuth 2.0 JWT Bearer Token Flow (RFC 7523)**: Enterprise-grade certificate-based authentication for headless server-to-server integration without password expiration issues.
@@ -56,7 +58,11 @@ salesforce-postgres-pipeline/
 ├── .dockerignore               # Docker build exclusions
 ├── .env.example                # Template for environment variables
 ├── .env                        # Local configuration
-├── requirements.txt            # Python dependencies (requests, sqlalchemy, pyjwt, psycopg2-binary)
+├── requirements.txt            # Python dependencies (fastapi, uvicorn, sqlalchemy, requests, etc.)
+├── run_ui.sh                   # One-click launcher for Studio UI + Mock Salesforce server
+├── web_server.py               # FastAPI backend server with REST APIs & log streaming
+├── static/                     # Databricks-inspired Single Page Application
+│   └── index.html              # Frontend UI with SQL editor, schema explorer, & runner
 ├── pipeline.py                 # Core ETL pipeline orchestrator
 ├── scheduler.py                # Periodic sync scheduler with graceful shutdown
 ├── webhook.py                  # Webhook alerting module (Slack, Discord, generic HTTP)
@@ -66,7 +72,7 @@ salesforce-postgres-pipeline/
 ├── seed_data.py                # Dummy CRM Account, Contact, and Opportunity generator
 ├── generate_jwt_keys.sh        # RSA keypair & certificate generator for JWT auth
 ├── setup_postgres.sh           # Automated PostgreSQL installer and setup for macOS
-├── test_pipeline.py            # Automated test suite (6 end-to-end tests)
+├── test_pipeline.py            # Automated test suite (end-to-end tests)
 └── salesforce_mock_data.json   # Seeded dummy CRM data
 ```
 
@@ -104,6 +110,31 @@ salesforce-postgres-pipeline/
   history_changes_logged INT,
   error_message TEXT
   ```
+
+---
+
+## ⚡ Pipeline Studio (Databricks-Style Web UI)
+
+Pipeline Studio provides a sleek, dark-themed graphical interface to inspect, test, orchestrate, and query the entire pipeline:
+
+1. **Workspace Overview**: Real-time KPI tiles (Accounts, Contacts, Opportunities, and Field Diffs), architecture diagram, and pipeline health checks.
+2. **Connection Manager**: Ping & authenticate both Salesforce (Mock / Live Org) and Database (PostgreSQL / SQLite) with live latency benchmarks and credential configuration.
+3. **Integration Job Runner**: Trigger on-demand sync jobs, select objects to sync, watch real-time step progress and console logs, and review run history from `sf_sync_history`.
+4. **SQL Query Studio (Databricks Workbench)**:
+   - **Schema Explorer**: Interactive tree browser of tables, column types, and record counts.
+   - **SQL Editor**: CodeMirror editor with syntax coloring, query templates, and keyboard shortcuts (`Cmd/Ctrl + Enter`).
+   - **Results Grid**: Formatted interactive table with sorting, search filtering, NULL badges, raw JSON modal inspection, and CSV export.
+5. **Change Audit Trail**: Dedicated diff viewer inspecting `sf_field_history` (old value vs. new value).
+6. **Mock Playground**: One-click record mutator to test real-time delta sync and change history tracking live.
+
+### Launching the Studio UI:
+
+```bash
+# Start both Mock Salesforce API and Web Studio UI with one command:
+./run_ui.sh
+```
+
+Then open your browser to **[http://localhost:8000](http://localhost:8000)** (or view Swagger API docs at **[http://localhost:8000/docs](http://localhost:8000/docs)**).
 
 ---
 
@@ -161,6 +192,30 @@ python scheduler.py
 ```bash
 python test_pipeline.py
 ```
+
+---
+
+## 📦 Salesforce Bulk API 2.0 (High Volume Extraction)
+
+For enterprise Salesforce orgs containing large datasets (>10,000 to millions of records), the pipeline provides native support for **Salesforce Bulk API 2.0**:
+
+- **Asynchronous Execution**: Submits an asynchronous query job to `/services/data/v59.0/jobs/query` that Salesforce processes in parallel.
+- **CSV Result Streaming**: Streams RFC 4180 compliant CSV batches directly into the transformation and upsert engine.
+- **Quota Efficiency**: Consumes only 1 Bulk API query credit per job rather than hundreds of REST API pagination requests.
+- **Zero Configuration Fallback**: If using the local mock server (`USE_MOCK_SALESFORCE=true`), Bulk API 2.0 endpoints are fully mocked with CSV streaming.
+
+### How to Enable:
+
+1. **In the UI Studio**: Check the **"Bulk API 2.0"** checkbox in the Job Runner toolbar, or set **Extraction Engine** to `Bulk API 2.0` in the Connection Manager.
+2. **In `.env`**: Set `USE_BULK_API=true`.
+3. **In Python Code**:
+   ```python
+   from pipeline import SalesforceETLPipeline
+
+   # Initialize pipeline with Bulk API 2.0
+   pipeline = SalesforceETLPipeline(use_bulk_api=True)
+   pipeline.run()
+   ```
 
 ---
 

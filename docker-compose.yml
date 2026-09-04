@@ -63,6 +63,37 @@ services:
       - SYNC_INTERVAL_MINUTES=${SYNC_INTERVAL_MINUTES:-15}
       - WEBHOOK_URL=${WEBHOOK_URL:-}
 
+  # Databricks-inspired Pipeline Studio Web UI
+  studio-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sf_studio_ui
+    restart: unless-stopped
+    command: ["python", "web_server.py"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-salesforce:
+        condition: service_started
+    environment:
+      - PORT=8000
+      - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
+      - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
+      - AUTH_METHOD=${AUTH_METHOD:-password}
+      - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
+      - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID:-}
+      - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET:-}
+      - SALESFORCE_USERNAME=${SALESFORCE_USERNAME:-}
+      - SALESFORCE_PASSWORD=${SALESFORCE_PASSWORD:-}
+      - SALESFORCE_SECURITY_TOKEN=${SALESFORCE_SECURITY_TOKEN:-}
+      - SALESFORCE_JWT_KEY_FILE=${SALESFORCE_JWT_KEY_FILE:-server.key}
+      - SALESFORCE_API_VERSION=${SALESFORCE_API_VERSION:-v59.0}
+
+
 volumes:
   # Persistent volume on host machine so database is saved across restarts
   postgres_data:

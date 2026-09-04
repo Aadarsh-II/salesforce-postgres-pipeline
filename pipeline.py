@@ -15,6 +15,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
 from db import (
@@ -92,10 +93,15 @@ def transform_opportunity(rec: dict) -> dict:
     }
 
 class SalesforceETLPipeline:
-    def __init__(self):
+    def __init__(self, use_bulk_api: Optional[bool] = None):
         use_mock = os.getenv("USE_MOCK_SALESFORCE", "true").lower() in ("true", "1", "yes")
         instance_url = os.getenv("SALESFORCE_INSTANCE_URL", "http://127.0.0.1:8001")
         db_url = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/salesforce_crm")
+
+        if use_bulk_api is None:
+            self.use_bulk_api = os.getenv("USE_BULK_API", "false").lower() in ("true", "1", "yes")
+        else:
+            self.use_bulk_api = use_bulk_api
 
         self.sf_client = SalesforceClient(
             instance_url=instance_url,
@@ -115,46 +121,47 @@ class SalesforceETLPipeline:
         self.db_manager = DatabaseManager(db_url)
         self.notifier = WebhookNotifier()
 
+    def _fetch_records(self, soql: str, object_name: str) -> list:
+        if self.use_bulk_api:
+            logger.info(f"Extracting {object_name} records using Salesforce Bulk API 2.0...")
+            records = self.sf_client.bulk_query_all(soql)
+        else:
+            logger.info(f"Extracting {object_name} records using Salesforce REST Query API...")
+            records = self.sf_client.query_all(soql)
+        logger.info(f"Extracted {len(records)} {object_name} records.")
+        return records
+
     def sync_accounts(self) -> tuple:
-        logger.info("Extracting Accounts from Salesforce REST API...")
         soql = (
             "SELECT Id, Name, Type, Industry, AnnualRevenue, Phone, Website, "
             "BillingCity, BillingState, BillingCountry, CreatedDate, LastModifiedDate "
             "FROM Account"
         )
-        raw_records = self.sf_client.query_all(soql)
-        logger.info(f"Extracted {len(raw_records)} Account records.")
-
+        raw_records = self._fetch_records(soql, "Account")
         transformed = [transform_account(r) for r in raw_records]
         upserted, diffs = self.db_manager.upsert_records_with_history(sf_accounts, "Account", transformed)
         logger.info(f"Upserted {upserted} Accounts (logged {diffs} field changes).")
         return upserted, diffs
 
     def sync_contacts(self) -> tuple:
-        logger.info("Extracting Contacts from Salesforce REST API...")
         soql = (
             "SELECT Id, AccountId, FirstName, LastName, Title, Email, Phone, "
             "CreatedDate, LastModifiedDate "
             "FROM Contact"
         )
-        raw_records = self.sf_client.query_all(soql)
-        logger.info(f"Extracted {len(raw_records)} Contact records.")
-
+        raw_records = self._fetch_records(soql, "Contact")
         transformed = [transform_contact(r) for r in raw_records]
         upserted, diffs = self.db_manager.upsert_records_with_history(sf_contacts, "Contact", transformed)
         logger.info(f"Upserted {upserted} Contacts (logged {diffs} field changes).")
         return upserted, diffs
 
     def sync_opportunities(self) -> tuple:
-        logger.info("Extracting Opportunities from Salesforce REST API...")
         soql = (
             "SELECT Id, AccountId, Name, StageName, Amount, Probability, CloseDate, "
             "CreatedDate, LastModifiedDate "
             "FROM Opportunity"
         )
-        raw_records = self.sf_client.query_all(soql)
-        logger.info(f"Extracted {len(raw_records)} Opportunity records.")
-
+        raw_records = self._fetch_records(soql, "Opportunity")
         transformed = [transform_opportunity(r) for r in raw_records]
         upserted, diffs = self.db_manager.upsert_records_with_history(sf_opportunities, "Opportunity", transformed)
         logger.info(f"Upserted {upserted} Opportunities (logged {diffs} field changes).")
@@ -165,6 +172,7 @@ class SalesforceETLPipeline:
         start_time = time.time()
         logger.info("==========================================")
         logger.info("Starting Salesforce -> Database ETL Sync (v2.0)")
+        logger.info(f"Extraction Mode: {'Bulk API 2.0 (High Volume)' if self.use_bulk_api else 'Standard REST Query API'}")
         logger.info("==========================================")
 
         acc_count = con_count = opp_count = total_diffs = 0

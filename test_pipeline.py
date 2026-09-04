@@ -192,5 +192,31 @@ class TestSalesforcePipelineV2(unittest.TestCase):
         self.assertGreater(len(received_webhooks), 0)
         self.assertEqual(received_webhooks[-1]["status"], "SUCCESS")
 
+    def test_07_bulk_api_query(self):
+        """Tests Salesforce Bulk API 2.0 job creation, polling, CSV parsing, and cleanup."""
+        client = SalesforceClient(
+            instance_url="http://127.0.0.1:8001",
+            auth_method="password",
+            use_mock=True
+        )
+        client.authenticate()
+        records = client.bulk_query_all("SELECT Id, Name, Industry, AnnualRevenue FROM Account")
+        self.assertIsInstance(records, list)
+        self.assertGreater(len(records), 0)
+        first = records[0]
+        self.assertIn("Id", first)
+        self.assertIn("Name", first)
+        self.assertIsNotNone(first["Id"])
+
+    def test_08_bulk_api_pipeline_sync(self):
+        """Tests full end-to-end pipeline run using Salesforce Bulk API 2.0 extraction."""
+        pipeline = SalesforceETLPipeline(use_bulk_api=True)
+        self.assertTrue(pipeline.use_bulk_api)
+        metrics = pipeline.run()
+        self.assertEqual(metrics["status"], "SUCCESS")
+        self.assertGreater(metrics["accounts_synced"], 0)
+        self.assertGreater(metrics["contacts_synced"], 0)
+        self.assertGreater(metrics["opportunities_synced"], 0)
+
 if __name__ == "__main__":
     unittest.main()

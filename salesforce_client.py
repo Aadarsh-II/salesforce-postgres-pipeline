@@ -6,6 +6,8 @@ Handles authentication:
 Executes SOQL queries with automatic pagination (nextRecordsUrl) and rate-limit recovery.
 """
 
+import csv
+import io
 import logging
 import os
 import time
@@ -179,3 +181,163 @@ class SalesforceClient:
     def query_all(self, soql: str) -> List[Dict[str, Any]]:
         """Convenience method to retrieve all records into a list."""
         return list(self.query(soql))
+
+    # ------------------------------------------------------------------
+    # Salesforce Bulk API 2.0 (High-Volume Query Processing)
+    # ------------------------------------------------------------------
+
+    def create_bulk_query_job(self, soql: str) -> str:
+        """
+        Submits a query job using Salesforce Bulk API 2.0.
+        Returns the created Bulk Job ID.
+        """
+        if not self.access_token:
+            self.authenticate()
+
+        url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query"
+        payload = {
+            "operation": "query",
+            "query": soql,
+            "contentType": "CSV",
+            "columnDelimiter": "COMMA",
+            "lineEnding": "LF"
+        }
+
+        logger.info(f"Submitting Bulk API 2.0 query job to {url}...")
+        try:
+            resp = self.session.post(url, json=payload, timeout=30)
+        except requests.RequestException as e:
+            raise SalesforceAPIError(f"Network error creating Bulk API 2.0 job: {e}")
+
+        if resp.status_code not in (200, 201):
+            raise SalesforceAPIError(
+                f"Failed to create Bulk API 2.0 job: HTTP {resp.status_code}",
+                status_code=resp.status_code,
+                response_body=resp.text
+            )
+
+        data = resp.json()
+        job_id = data.get("id")
+        logger.info(f"Bulk API 2.0 job created successfully. Job ID: {job_id}")
+        return job_id
+
+    def get_bulk_job_status(self, job_id: str) -> Dict[str, Any]:
+        """Fetches status details of a Bulk API 2.0 job."""
+        if not self.access_token:
+            self.authenticate()
+
+        url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}"
+        try:
+            resp = self.session.get(url, timeout=30)
+        except requests.RequestException as e:
+            raise SalesforceAPIError(f"Network error checking Bulk API job status: {e}")
+
+        if resp.status_code != 200:
+            raise SalesforceAPIError(
+                f"Failed to get Bulk API job status: HTTP {resp.status_code}",
+                status_code=resp.status_code,
+                response_body=resp.text
+            )
+
+        return resp.json()
+
+    def get_bulk_job_results(self, job_id: str, max_records: int = 50000) -> List[Dict[str, Any]]:
+        """
+        Downloads and parses the CSV result stream for a completed Bulk API 2.0 job.
+        Handles multi-page pagination using the Sforce-Locator header.
+        """
+        if not self.access_token:
+            self.authenticate()
+
+        base_url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}/results"
+        locator = None
+        records: List[Dict[str, Any]] = []
+
+        while True:
+            params = {"maxRecords": max_records}
+            if locator:
+                params["locator"] = locator
+
+            headers = {"Accept": "text/csv"}
+            try:
+                resp = self.session.get(base_url, params=params, headers=headers, timeout=60)
+            except requests.RequestException as e:
+                raise SalesforceAPIError(f"Network error downloading Bulk API results: {e}")
+
+            if resp.status_code != 200:
+                raise SalesforceAPIError(
+                    f"Failed to download Bulk API results: HTTP {resp.status_code}",
+                    status_code=resp.status_code,
+                    response_body=resp.text
+                )
+
+            # Parse CSV content
+            csv_text = resp.text
+            reader = csv.DictReader(io.StringIO(csv_text))
+            for row in reader:
+                cleaned_row = {}
+                for k, v in row.items():
+                    if k is None:
+                        continue
+                    # Normalize empty string and null representations to Python None
+                    if v == "" or v == "null" or v == "#N/A":
+                        cleaned_row[k] = None
+                    else:
+                        cleaned_row[k] = v
+                records.append(cleaned_row)
+
+            # Check for next page locator
+            locator = resp.headers.get("Sforce-Locator")
+            if not locator or locator == "null":
+                break
+
+        logger.info(f"Downloaded and parsed {len(records)} records from Bulk API 2.0 Job #{job_id}.")
+        return records
+
+    def delete_bulk_job(self, job_id: str) -> None:
+        """Deletes/aborts a Bulk API 2.0 job to free Salesforce server resources."""
+        if not self.access_token:
+            return
+
+        url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}"
+        try:
+            self.session.delete(url, timeout=15)
+        except Exception as e:
+            logger.debug(f"Could not delete Bulk API job {job_id}: {e}")
+
+    def bulk_query_all(
+        self,
+        soql: str,
+        poll_interval: float = 1.0,
+        timeout: int = 300
+    ) -> List[Dict[str, Any]]:
+        """
+        High-level orchestrator for Salesforce Bulk API 2.0:
+        1. Submits query job
+        2. Polls until JobComplete (or Failed/Aborted)
+        3. Downloads and parses CSV results
+        4. Cleans up job
+        """
+        job_id = self.create_bulk_query_job(soql)
+        start_time = time.time()
+
+        try:
+            while True:
+                status_info = self.get_bulk_job_status(job_id)
+                state = status_info.get("state")
+                logger.info(f"Bulk Job #{job_id} state: {state}")
+
+                if state == "JobComplete":
+                    break
+                elif state in ("Failed", "Aborted"):
+                    err_msg = status_info.get("errorMessage") or f"Bulk job failed with state: {state}"
+                    raise SalesforceAPIError(err_msg, response_body=status_info)
+
+                if time.time() - start_time > timeout:
+                    raise SalesforceAPIError(f"Bulk API query timed out after {timeout}s (Job ID: {job_id})")
+
+                time.sleep(poll_interval)
+
+            return self.get_bulk_job_results(job_id)
+        finally:
+            self.delete_bulk_job(job_id)
