@@ -15,8 +15,8 @@
       "BillingCity": "San Francisco",
       "BillingState": "CA",
       "BillingCountry": "USA",
-      "CreatedDate": "2025-12-24T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-21T19:44:30.000+0000"
+      "CreatedDate": "2026-07-05T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-02T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -33,8 +33,8 @@
       "BillingCity": "Boston",
       "BillingState": "MA",
       "BillingCountry": "USA",
-      "CreatedDate": "2026-05-12T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-27T19:44:30.000+0000"
+      "CreatedDate": "2026-03-24T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-22T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -51,8 +51,8 @@
       "BillingCity": "New York",
       "BillingState": "NY",
       "BillingCountry": "USA",
-      "CreatedDate": "2025-10-14T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "CreatedDate": "2026-04-09T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-28T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -69,8 +69,8 @@
       "BillingCity": "Austin",
       "BillingState": "TX",
       "BillingCountry": "USA",
-      "CreatedDate": "2025-12-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "CreatedDate": "2026-06-29T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -87,8 +87,8 @@
       "BillingCity": "Los Angeles",
       "BillingState": "CA",
       "BillingCountry": "USA",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "CreatedDate": "2026-01-27T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -105,8 +105,8 @@
       "BillingCity": "Chicago",
       "BillingState": "IL",
       "BillingCountry": "USA",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-26T19:44:30.000+0000"
+      "CreatedDate": "2025-12-20T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-15T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -123,8 +123,8 @@
       "BillingCity": "Seattle",
       "BillingState": "WA",
       "BillingCountry": "USA",
-      "CreatedDate": "2026-06-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "CreatedDate": "2026-01-30T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-17T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -141,8 +141,8 @@
       "BillingCity": "Denver",
       "BillingState": "CO",
       "BillingCountry": "USA",
-      "CreatedDate": "2026-06-28T19:44:30.000+0000",
-      "LastModifiedDate": "2026-09-04T19:44:30.000+0000"
+      "CreatedDate": "2025-11-01T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-04T20:15:44.000+0000"
     }
   ],
   "Contact": [
@@ -158,8 +158,8 @@
       "Title": "Chief Information Officer",
       "Email": "erostova@apexcloud.example.com",
       "Phone": "+1-415-555-0101",
-      "CreatedDate": "2025-12-24T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-21T19:44:30.000+0000"
+      "CreatedDate": "2026-07-05T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-02T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -168,13 +168,13 @@
       },
       "Id": "0035j00000002000AAA",
       "AccountId": "0015j00000001000AAA",
-      "FirstName": "Sarah",
-      "LastName": "Connor",
-      "Title": "VP of Operations",
-      "Email": "sconnor@apexcloud.example.com",
+      "FirstName": "Elena",
+      "LastName": "Rostova",
+      "Title": "Chief Information Officer",
+      "Email": "erostova@apexcloud.example.com",
       "Phone": "+1-415-555-0101",
-      "CreatedDate": "2025-12-24T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-21T19:44:30.000+0000"
+      "CreatedDate": "2026-07-05T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-02T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -183,13 +183,13 @@
       },
       "Id": "0035j00000003000AAA",
       "AccountId": "0015j00000002000AAA",
-      "FirstName": "David",
-      "LastName": "Kowalski",
-      "Title": "Procurement Lead",
-      "Email": "dkowalski@nexushealth.example.com",
+      "FirstName": "Amara",
+      "LastName": "Okafor",
+      "Title": "Head of Engineering",
+      "Email": "aokafor@nexushealth.example.com",
       "Phone": "+1-617-555-0142",
-      "CreatedDate": "2026-05-12T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-27T19:44:30.000+0000"
+      "CreatedDate": "2026-03-24T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-22T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -197,14 +197,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000004000AAA"
       },
       "Id": "0035j00000004000AAA",
-      "AccountId": "0015j00000003000AAA",
-      "FirstName": "Elena",
-      "LastName": "Rostova",
-      "Title": "Chief Information Officer",
-      "Email": "erostova@bluewavecap.example.com",
-      "Phone": "+1-212-555-0199",
-      "CreatedDate": "2025-10-14T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "AccountId": "0015j00000002000AAA",
+      "FirstName": "David",
+      "LastName": "Kowalski",
+      "Title": "Procurement Lead",
+      "Email": "dkowalski@nexushealth.example.com",
+      "Phone": "+1-617-555-0142",
+      "CreatedDate": "2026-03-24T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-22T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -212,14 +212,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000005000AAA"
       },
       "Id": "0035j00000005000AAA",
-      "AccountId": "0015j00000004000AAA",
-      "FirstName": "Amara",
-      "LastName": "Okafor",
-      "Title": "Head of Engineering",
-      "Email": "aokafor@quantumrobotics.example.com",
-      "Phone": "+1-512-555-0177",
-      "CreatedDate": "2025-12-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "AccountId": "0015j00000003000AAA",
+      "FirstName": "David",
+      "LastName": "Kowalski",
+      "Title": "Procurement Lead",
+      "Email": "dkowalski@bluewavecap.example.com",
+      "Phone": "+1-212-555-0199",
+      "CreatedDate": "2026-04-09T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-28T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -227,14 +227,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000006000AAA"
       },
       "Id": "0035j00000006000AAA",
-      "AccountId": "0015j00000004000AAA",
-      "FirstName": "Elena",
-      "LastName": "Rostova",
-      "Title": "Chief Information Officer",
-      "Email": "erostova@quantumrobotics.example.com",
-      "Phone": "+1-512-555-0177",
-      "CreatedDate": "2025-12-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "AccountId": "0015j00000003000AAA",
+      "FirstName": "Amara",
+      "LastName": "Okafor",
+      "Title": "Head of Engineering",
+      "Email": "aokafor@bluewavecap.example.com",
+      "Phone": "+1-212-555-0199",
+      "CreatedDate": "2026-04-09T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-28T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -242,14 +242,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000007000AAA"
       },
       "Id": "0035j00000007000AAA",
-      "AccountId": "0015j00000005000AAA",
-      "FirstName": "David",
-      "LastName": "Kowalski",
-      "Title": "Procurement Lead",
-      "Email": "dkowalski@horizonmedia.example.com",
-      "Phone": "+1-310-555-0133",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "AccountId": "0015j00000004000AAA",
+      "FirstName": "Michael",
+      "LastName": "Chang",
+      "Title": "Director of IT",
+      "Email": "mchang@quantumrobotics.example.com",
+      "Phone": "+1-512-555-0177",
+      "CreatedDate": "2026-06-29T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -257,14 +257,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000008000AAA"
       },
       "Id": "0035j00000008000AAA",
-      "AccountId": "0015j00000006000AAA",
+      "AccountId": "0015j00000004000AAA",
       "FirstName": "Amara",
       "LastName": "Okafor",
       "Title": "Head of Engineering",
-      "Email": "aokafor@greenterra.example.com",
-      "Phone": "+1-312-555-0188",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-26T19:44:30.000+0000"
+      "Email": "aokafor@quantumrobotics.example.com",
+      "Phone": "+1-512-555-0177",
+      "CreatedDate": "2026-06-29T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -272,14 +272,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000009000AAA"
       },
       "Id": "0035j00000009000AAA",
-      "AccountId": "0015j00000007000AAA",
-      "FirstName": "David",
-      "LastName": "Kowalski",
-      "Title": "Procurement Lead",
-      "Email": "dkowalski@vanguardlogistics.example.com",
-      "Phone": "+1-206-555-0165",
-      "CreatedDate": "2026-06-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "AccountId": "0015j00000005000AAA",
+      "FirstName": "Elena",
+      "LastName": "Rostova",
+      "Title": "Chief Information Officer",
+      "Email": "erostova@horizonmedia.example.com",
+      "Phone": "+1-310-555-0133",
+      "CreatedDate": "2026-01-27T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -287,14 +287,14 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000010000AAA"
       },
       "Id": "0035j00000010000AAA",
-      "AccountId": "0015j00000008000AAA",
-      "FirstName": "David",
-      "LastName": "Kowalski",
-      "Title": "Procurement Lead",
-      "Email": "dkowalski@solariaenergy.example.com",
-      "Phone": "+1-303-555-0122",
-      "CreatedDate": "2026-06-28T19:44:30.000+0000",
-      "LastModifiedDate": "2026-09-04T19:44:30.000+0000"
+      "AccountId": "0015j00000005000AAA",
+      "FirstName": "Amara",
+      "LastName": "Okafor",
+      "Title": "Head of Engineering",
+      "Email": "aokafor@horizonmedia.example.com",
+      "Phone": "+1-310-555-0133",
+      "CreatedDate": "2026-01-27T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -302,14 +302,59 @@
         "url": "/services/data/v59.0/sobjects/Contact/0035j00000011000AAA"
       },
       "Id": "0035j00000011000AAA",
+      "AccountId": "0015j00000006000AAA",
+      "FirstName": "Sarah",
+      "LastName": "Connor",
+      "Title": "VP of Operations",
+      "Email": "sconnor@greenterra.example.com",
+      "Phone": "+1-312-555-0188",
+      "CreatedDate": "2025-12-20T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-15T20:15:44.000+0000"
+    },
+    {
+      "attributes": {
+        "type": "Contact",
+        "url": "/services/data/v59.0/sobjects/Contact/0035j00000012000AAA"
+      },
+      "Id": "0035j00000012000AAA",
+      "AccountId": "0015j00000007000AAA",
+      "FirstName": "David",
+      "LastName": "Kowalski",
+      "Title": "Procurement Lead",
+      "Email": "dkowalski@vanguardlogistics.example.com",
+      "Phone": "+1-206-555-0165",
+      "CreatedDate": "2026-01-30T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-17T20:15:44.000+0000"
+    },
+    {
+      "attributes": {
+        "type": "Contact",
+        "url": "/services/data/v59.0/sobjects/Contact/0035j00000013000AAA"
+      },
+      "Id": "0035j00000013000AAA",
       "AccountId": "0015j00000008000AAA",
-      "FirstName": "Elena",
-      "LastName": "Rostova",
-      "Title": "Chief Information Officer",
-      "Email": "erostova@solariaenergy.example.com",
+      "FirstName": "David",
+      "LastName": "Kowalski",
+      "Title": "Procurement Lead",
+      "Email": "dkowalski@solariaenergy.example.com",
       "Phone": "+1-303-555-0122",
-      "CreatedDate": "2026-06-28T19:44:30.000+0000",
-      "LastModifiedDate": "2026-09-04T19:44:30.000+0000"
+      "CreatedDate": "2025-11-01T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-04T20:15:44.000+0000"
+    },
+    {
+      "attributes": {
+        "type": "Contact",
+        "url": "/services/data/v59.0/sobjects/Contact/0035j00000014000AAA"
+      },
+      "Id": "0035j00000014000AAA",
+      "AccountId": "0015j00000008000AAA",
+      "FirstName": "Amara",
+      "LastName": "Okafor",
+      "Title": "Head of Engineering",
+      "Email": "aokafor@solariaenergy.example.com",
+      "Phone": "+1-303-555-0122",
+      "CreatedDate": "2025-11-01T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-04T20:15:44.000+0000"
     }
   ],
   "Opportunity": [
@@ -322,11 +367,11 @@
       "AccountId": "0015j00000001000AAA",
       "Name": "Apex Cloud Systems - Expansion Project 1",
       "StageName": "Needs Analysis",
-      "Amount": 256990.6,
+      "Amount": 314362.23,
       "Probability": 0.4,
-      "CloseDate": "2026-09-26",
-      "CreatedDate": "2025-12-24T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-21T19:44:30.000+0000"
+      "CloseDate": "2026-11-02",
+      "CreatedDate": "2026-07-05T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-02T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -334,14 +379,14 @@
         "url": "/services/data/v59.0/sobjects/Opportunity/0065j00000002000AAA"
       },
       "Id": "0065j00000002000AAA",
-      "AccountId": "0015j00000002000AAA",
-      "Name": "Nexus Health Diagnostics - Expansion Project 1",
-      "StageName": "Value Proposition",
-      "Amount": 281948.22,
-      "Probability": 0.6,
-      "CloseDate": "2026-09-09",
-      "CreatedDate": "2026-05-12T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-27T19:44:30.000+0000"
+      "AccountId": "0015j00000001000AAA",
+      "Name": "Apex Cloud Systems - Expansion Project 2",
+      "StageName": "Qualification",
+      "Amount": 25030.84,
+      "Probability": 0.25,
+      "CloseDate": "2026-08-25",
+      "CreatedDate": "2026-07-05T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-02T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -350,13 +395,13 @@
       },
       "Id": "0065j00000003000AAA",
       "AccountId": "0015j00000002000AAA",
-      "Name": "Nexus Health Diagnostics - Expansion Project 2",
-      "StageName": "Prospecting",
-      "Amount": 86859.71,
-      "Probability": 0.1,
-      "CloseDate": "2026-11-01",
-      "CreatedDate": "2026-05-12T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-27T19:44:30.000+0000"
+      "Name": "Nexus Health Diagnostics - Expansion Project 1",
+      "StageName": "Closed Won",
+      "Amount": 30927.54,
+      "Probability": 1.0,
+      "CloseDate": "2026-09-26",
+      "CreatedDate": "2026-03-24T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-22T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -366,12 +411,12 @@
       "Id": "0065j00000004000AAA",
       "AccountId": "0015j00000003000AAA",
       "Name": "BlueWave Capital Partners - Expansion Project 1",
-      "StageName": "Negotiation/Review",
-      "Amount": 81448.81,
-      "Probability": 0.8,
-      "CloseDate": "2026-09-09",
-      "CreatedDate": "2025-10-14T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "StageName": "Needs Analysis",
+      "Amount": 215751.25,
+      "Probability": 0.4,
+      "CloseDate": "2026-10-18",
+      "CreatedDate": "2026-04-09T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-28T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -381,12 +426,12 @@
       "Id": "0065j00000005000AAA",
       "AccountId": "0015j00000004000AAA",
       "Name": "Quantum Robotics Inc - Expansion Project 1",
-      "StageName": "Negotiation/Review",
-      "Amount": 380113.14,
-      "Probability": 0.8,
-      "CloseDate": "2026-09-23",
-      "CreatedDate": "2025-12-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "StageName": "Prospecting",
+      "Amount": 90144.93,
+      "Probability": 0.1,
+      "CloseDate": "2026-10-04",
+      "CreatedDate": "2026-06-29T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -394,14 +439,14 @@
         "url": "/services/data/v59.0/sobjects/Opportunity/0065j00000006000AAA"
       },
       "Id": "0065j00000006000AAA",
-      "AccountId": "0015j00000005000AAA",
-      "Name": "Horizon Media Group - Expansion Project 1",
-      "StageName": "Closed Won",
-      "Amount": 380047.84,
-      "Probability": 1.0,
-      "CloseDate": "2026-09-02",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-30T19:44:30.000+0000"
+      "AccountId": "0015j00000004000AAA",
+      "Name": "Quantum Robotics Inc - Expansion Project 2",
+      "StageName": "Needs Analysis",
+      "Amount": 437168.23,
+      "Probability": 0.4,
+      "CloseDate": "2026-09-23",
+      "CreatedDate": "2026-06-29T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -409,14 +454,14 @@
         "url": "/services/data/v59.0/sobjects/Opportunity/0065j00000007000AAA"
       },
       "Id": "0065j00000007000AAA",
-      "AccountId": "0015j00000006000AAA",
-      "Name": "GreenTerra Agrotech - Expansion Project 1",
-      "StageName": "Qualification",
-      "Amount": 207014.59,
-      "Probability": 0.25,
-      "CloseDate": "2026-10-13",
-      "CreatedDate": "2025-10-08T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-26T19:44:30.000+0000"
+      "AccountId": "0015j00000005000AAA",
+      "Name": "Horizon Media Group - Expansion Project 1",
+      "StageName": "Negotiation/Review",
+      "Amount": 187090.93,
+      "Probability": 0.8,
+      "CloseDate": "2026-09-20",
+      "CreatedDate": "2026-01-27T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-16T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -424,14 +469,14 @@
         "url": "/services/data/v59.0/sobjects/Opportunity/0065j00000008000AAA"
       },
       "Id": "0065j00000008000AAA",
-      "AccountId": "0015j00000007000AAA",
-      "Name": "Vanguard Logistics Global - Expansion Project 1",
-      "StageName": "Closed Won",
-      "Amount": 434741.48,
-      "Probability": 1.0,
-      "CloseDate": "2026-10-03",
-      "CreatedDate": "2026-06-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "AccountId": "0015j00000006000AAA",
+      "Name": "GreenTerra Agrotech - Expansion Project 1",
+      "StageName": "Value Proposition",
+      "Amount": 148994.94,
+      "Probability": 0.6,
+      "CloseDate": "2026-10-30",
+      "CreatedDate": "2025-12-20T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-15T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -440,13 +485,13 @@
       },
       "Id": "0065j00000009000AAA",
       "AccountId": "0015j00000007000AAA",
-      "Name": "Vanguard Logistics Global - Expansion Project 2",
-      "StageName": "Closed Won",
-      "Amount": 192932.38,
-      "Probability": 1.0,
-      "CloseDate": "2026-10-04",
-      "CreatedDate": "2026-06-22T19:44:30.000+0000",
-      "LastModifiedDate": "2026-08-29T19:44:30.000+0000"
+      "Name": "Vanguard Logistics Global - Expansion Project 1",
+      "StageName": "Prospecting",
+      "Amount": 281721.9,
+      "Probability": 0.1,
+      "CloseDate": "2026-08-25",
+      "CreatedDate": "2026-01-30T20:15:44.000+0000",
+      "LastModifiedDate": "2026-08-17T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -456,12 +501,12 @@
       "Id": "0065j00000010000AAA",
       "AccountId": "0015j00000008000AAA",
       "Name": "Solaria Renewable Energy - Expansion Project 1",
-      "StageName": "Needs Analysis",
-      "Amount": 237772.86,
-      "Probability": 0.4,
-      "CloseDate": "2026-10-30",
-      "CreatedDate": "2026-06-28T19:44:30.000+0000",
-      "LastModifiedDate": "2026-09-04T19:44:30.000+0000"
+      "StageName": "Qualification",
+      "Amount": 99070.71,
+      "Probability": 0.25,
+      "CloseDate": "2026-09-17",
+      "CreatedDate": "2025-11-01T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-04T20:15:44.000+0000"
     },
     {
       "attributes": {
@@ -471,12 +516,12 @@
       "Id": "0065j00000011000AAA",
       "AccountId": "0015j00000008000AAA",
       "Name": "Solaria Renewable Energy - Expansion Project 2",
-      "StageName": "Qualification",
-      "Amount": 76070.53,
-      "Probability": 0.25,
-      "CloseDate": "2026-08-31",
-      "CreatedDate": "2026-06-28T19:44:30.000+0000",
-      "LastModifiedDate": "2026-09-04T19:44:30.000+0000"
+      "StageName": "Value Proposition",
+      "Amount": 491441.14,
+      "Probability": 0.6,
+      "CloseDate": "2026-09-07",
+      "CreatedDate": "2025-11-01T20:15:44.000+0000",
+      "LastModifiedDate": "2026-09-04T20:15:44.000+0000"
     }
   ],
   "Lead": []

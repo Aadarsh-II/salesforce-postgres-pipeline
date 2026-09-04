@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv, set_key
 from fastapi import FastAPI, HTTPException, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -47,6 +48,9 @@ app = FastAPI(
     description="Databricks-inspired workspace for Salesforce ETL pipeline management and SQL querying",
     version="2.0.0"
 )
+
+# Gzip compression middleware (compresses responses > 1KB)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.add_middleware(
     CORSMiddleware,
@@ -557,7 +561,7 @@ def execute_sql(req: QueryRequest):
 
     # Basic safety filter: block drop database or truncate
     lower_query = clean_query.lower()
-    dangerous_keywords = ["drop database", "drop schema", "truncate table"]
+    dangerous_keywords = ["drop database", "drop schema", "drop table", "truncate table"]
     for kw in dangerous_keywords:
         if kw in lower_query:
             raise HTTPException(status_code=403, detail=f"Operation '{kw}' is blocked for safety in SQL Studio.")
