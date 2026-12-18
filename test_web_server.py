@@ -1,15 +1,41 @@
 """Unit tests for the FastAPI Web Server and React UI Studio endpoints."""
 
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
-from web_server import app, db_manager
+
+import web_server
+from web_server import app
 
 
 class TestWebServerAndUI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        db_manager.init_schema()
-        cls.client = TestClient(app)
+        root = cls.enterClassContext(tempfile.TemporaryDirectory())
+        url = os.getenv("TEST_DATABASE_URL", "sqlite:///" + root + "/test.db")
+        cls.enterClassContext(
+            patch.dict(
+                os.environ,
+                {
+                    "DATABASE_URL": url,
+                    "STUDIO_ADMIN_PASSWORD": "test-only",
+                    "STUDIO_SQL_ENABLED": "true",
+                    "STUDIO_VIEWER_PASSWORD": "viewer-only",
+                    "WEBHOOK_URL": "",
+                    "USE_MOCK_SALESFORCE": "true",
+                    "AUTH_METHOD": "password",
+                },
+            )
+        )
+        cls.enterClassContext(patch.object(web_server, "current", None))
+        manager = web_server.connections().db
+        manager.init_schema()
+        cls.addClassCleanup(manager.engine.dispose)
+        cls.client = cls.enterClassContext(TestClient(app))
+        cls.client.auth = ("admin", "test-only")
 
     def test_index_serves_react_shell(self):
         """Verify the index route serves the React 18 HTML shell."""
@@ -37,7 +63,7 @@ class TestWebServerAndUI(unittest.TestCase):
         self.assertIn("database", data)
 
     def test_api_connection_status(self):
-        """Verify connection status returns masked configuration."""
+        """Verify connection status returns non-secret settings."""
         r = self.client.get("/api/connection/status")
         self.assertEqual(r.status_code, 200)
         data = r.json()
@@ -56,9 +82,9 @@ class TestWebServerAndUI(unittest.TestCase):
 
     def test_api_sql_execute_select(self):
         """Verify read-only SQL queries can be executed."""
-        r = self.client.post("/api/sql/execute", json={
-            "query": "SELECT id, name, industry FROM sf_accounts LIMIT 5"
-        })
+        r = self.client.post(
+            "/api/sql/execute", json={"query": "SELECT id, name, industry FROM sf_accounts LIMIT 5"}
+        )
         self.assertEqual(r.status_code, 200)
         data = r.json()
         self.assertTrue(data.get("success"))
@@ -68,9 +94,7 @@ class TestWebServerAndUI(unittest.TestCase):
 
     def test_api_sql_execute_blocks_dangerous(self):
         """Verify destructive SQL statements are rejected with 403 Forbidden."""
-        r = self.client.post("/api/sql/execute", json={
-            "query": "DROP TABLE sf_accounts"
-        })
+        r = self.client.post("/api/sql/execute", json={"query": "DROP TABLE sf_accounts"})
         self.assertEqual(r.status_code, 403)
         self.assertIn("blocked for safety", r.json().get("detail", ""))
 

@@ -3,7 +3,6 @@ Webhook Notification Module
 Sends pipeline execution alerts to Slack, Discord, or generic HTTP webhook endpoints.
 """
 
-import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -43,10 +42,10 @@ class WebhookNotifier:
                 logger.info(f"Webhook notification sent successfully (status {resp.status_code}).")
                 return True
             else:
-                logger.warning(f"Webhook responded with HTTP {resp.status_code}: {resp.text}")
+                logger.warning(f"Webhook responded with HTTP {resp.status_code}")
                 return False
         except Exception as e:
-            logger.warning(f"Failed to deliver webhook notification: {e}")
+            logger.warning(f"Failed to deliver webhook notification: {type(e).__name__}")
             return False
 
     def _build_payload(

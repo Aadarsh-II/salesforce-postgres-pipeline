@@ -13,24 +13,25 @@ Validates:
 
 import json
 import os
-import subprocess
-import time
-import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import tempfile
 import threading
-from dotenv import load_dotenv
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
+
 import requests
 
-from db import DatabaseManager, sf_accounts, sf_contacts, sf_opportunities, sf_field_history, sf_sync_history
+import mock_salesforce_api as mock_api
+from db import sf_accounts, sf_field_history, sf_sync_history
+from pipeline import SalesforceETLPipeline, transform_account
 from salesforce_client import SalesforceClient
-from pipeline import SalesforceETLPipeline
 from seed_data import seed_mock_file
 from webhook import WebhookNotifier
 
-load_dotenv()
-
 # Webhook receiver for testing
 received_webhooks = []
+
 
 class WebhookTestHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -44,58 +45,49 @@ class WebhookTestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'{"status":"ok"}')
 
+
 class TestSalesforcePipelineV2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # 1. Seed dummy data
-        cls.data = seed_mock_file()
+        cls.scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.scratch.cleanup)
+        cls.fixture = os.path.join(cls.scratch.name, "mock.json")
+        cls.data = seed_mock_file(cls.fixture)
+        cls.enterClassContext(patch.object(mock_api, "DATA_FILE", cls.fixture))
 
-        # 2. Start mock server in a subprocess
-        cls.server_proc = subprocess.Popen(
-            [os.sys.executable, "mock_salesforce_api.py"],
-            cwd=os.path.dirname(__file__),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE
+        def serve(handler):
+            httpd = HTTPServer(("127.0.0.1", 0), handler)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            cls.addClassCleanup(httpd.server_close)
+            cls.addClassCleanup(httpd.shutdown)
+            return f"http://127.0.0.1:{httpd.server_port}"
+
+        cls.source = serve(mock_api.MockSalesforceHandler)
+        cls.webhook = serve(WebhookTestHandler)
+        url = os.getenv("TEST_DATABASE_URL", "sqlite:///" + cls.scratch.name + "/test.db")
+        cls.enterClassContext(
+            patch.dict(
+                os.environ,
+                {
+                    "DATABASE_URL": url,
+                    "WEBHOOK_URL": "",
+                    "BATCH_SIZE": "3",
+                    "SALESFORCE_INSTANCE_URL": cls.source,
+                    "USE_MOCK_SALESFORCE": "true",
+                    "AUTH_METHOD": "password",
+                    "USE_BULK_API": "false",
+                },
+            )
         )
-        time.sleep(1.5)
-
-        # Verify server is responsive
-        try:
-            r = requests.get("http://127.0.0.1:8001/health", timeout=3)
-            assert r.status_code == 200
-        except Exception as e:
-            cls.server_proc.kill()
-            raise RuntimeError(f"Failed to connect to mock Salesforce API: {e}")
-
-        # 3. Start local mock webhook server on port 8002
-        cls.webhook_server = HTTPServer(("127.0.0.1", 8002), WebhookTestHandler)
-        cls.webhook_thread = threading.Thread(target=cls.webhook_server.serve_forever)
-        cls.webhook_thread.daemon = True
-        cls.webhook_thread.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        if hasattr(cls, "server_proc") and cls.server_proc:
-            cls.server_proc.terminate()
-            cls.server_proc.wait()
-        if hasattr(cls, "webhook_server") and cls.webhook_server:
-            cls.webhook_server.shutdown()
-            cls.webhook_server.server_close()
 
     def test_01_oauth_authentication(self):
-        client = SalesforceClient(
-            instance_url="http://127.0.0.1:8001",
-            use_mock=True
-        )
+        client = SalesforceClient(instance_url=self.source, use_mock=True)
         client.authenticate()
         self.assertIsNotNone(client.access_token)
         self.assertTrue(client.access_token.startswith("00D"))
 
     def test_02_soql_account_query(self):
-        client = SalesforceClient(
-            instance_url="http://127.0.0.1:8001",
-            use_mock=True
-        )
+        client = SalesforceClient(instance_url=self.source, use_mock=True)
         records = client.query_all("SELECT Id, Name, Industry, AnnualRevenue FROM Account")
         self.assertGreater(len(records), 0)
         self.assertIn("Name", records[0])
@@ -117,7 +109,10 @@ class TestSalesforcePipelineV2(unittest.TestCase):
         self.assertGreater(opp_count1, 0)
 
         # Run 2: Idempotency check (no new records should be added)
-        pipeline.run()
+        self.assertEqual(pipeline.run()["history_changes_logged"], 0)
+        self.assertEqual(SalesforceETLPipeline(use_bulk_api=True).run()["history_changes_logged"], 0)
+        if os.environ["DATABASE_URL"].startswith("postgresql"):
+            self.assertEqual(db_manager.engine.dialect.name, "postgresql")
 
         acc_count2 = db_manager.get_record_count("sf_accounts")
         con_count2 = db_manager.get_record_count("sf_contacts")
@@ -129,13 +124,13 @@ class TestSalesforcePipelineV2(unittest.TestCase):
 
     def test_04_field_history_change_tracking(self):
         # 1. Modify an account in the mock data source
-        mock_file = os.path.join(os.path.dirname(__file__), "salesforce_mock_data.json")
+        SalesforceETLPipeline().run()
+        mock_file = self.fixture
         with open(mock_file, "r") as f:
             data = json.load(f)
 
         target_account = data["Account"][0]
         acc_id = target_account["Id"]
-        old_rev = target_account["AnnualRevenue"]
         new_rev = 99999999.0
         target_account["AnnualRevenue"] = new_rev
 
@@ -144,14 +139,19 @@ class TestSalesforcePipelineV2(unittest.TestCase):
 
         # 2. Run pipeline to sync the change
         pipeline = SalesforceETLPipeline()
-        pipeline.run()
+        self.assertEqual(pipeline.run()["history_changes_logged"], 1)
 
         # 3. Verify sf_field_history recorded the change
         with pipeline.db_manager.engine.connect() as conn:
             from sqlalchemy import select
-            stmt = select(sf_field_history).where(
-                sf_field_history.c.record_id == acc_id,
-                sf_field_history.c.field_name == "annual_revenue"
+
+            stmt = (
+                select(sf_field_history)
+                .where(
+                    sf_field_history.c.record_id == acc_id,
+                    sf_field_history.c.field_name == "annual_revenue",
+                )
+                .order_by(sf_field_history.c.id)
             )
             history_rows = conn.execute(stmt).fetchall()
 
@@ -167,6 +167,7 @@ class TestSalesforcePipelineV2(unittest.TestCase):
 
         with pipeline.db_manager.engine.connect() as conn:
             from sqlalchemy import select
+
             stmt = select(sf_sync_history).order_by(sf_sync_history.c.id.desc()).limit(1)
             last_run = conn.execute(stmt).fetchone()
 
@@ -176,7 +177,7 @@ class TestSalesforcePipelineV2(unittest.TestCase):
         self.assertGreater(mapping["accounts_synced"], 0)
 
     def test_06_webhook_notification(self):
-        notifier = WebhookNotifier("http://127.0.0.1:8002/webhook")
+        notifier = WebhookNotifier(self.webhook + "/webhook")
         success = notifier.send_notification(
             status="SUCCESS",
             metrics={
@@ -185,8 +186,8 @@ class TestSalesforcePipelineV2(unittest.TestCase):
                 "accounts_synced": 8,
                 "contacts_synced": 13,
                 "opportunities_synced": 11,
-                "history_changes_logged": 2
-            }
+                "history_changes_logged": 2,
+            },
         )
         self.assertTrue(success)
         self.assertGreater(len(received_webhooks), 0)
@@ -194,11 +195,7 @@ class TestSalesforcePipelineV2(unittest.TestCase):
 
     def test_07_bulk_api_query(self):
         """Tests Salesforce Bulk API 2.0 job creation, polling, CSV parsing, and cleanup."""
-        client = SalesforceClient(
-            instance_url="http://127.0.0.1:8001",
-            auth_method="password",
-            use_mock=True
-        )
+        client = SalesforceClient(instance_url=self.source, auth_method="password", use_mock=True)
         client.authenticate()
         records = client.bulk_query_all("SELECT Id, Name, Industry, AnnualRevenue FROM Account")
         self.assertIsInstance(records, list)
@@ -217,6 +214,48 @@ class TestSalesforcePipelineV2(unittest.TestCase):
         self.assertGreater(metrics["accounts_synced"], 0)
         self.assertGreater(metrics["contacts_synced"], 0)
         self.assertGreater(metrics["opportunities_synced"], 0)
+
+    def test_09_overlapping_writers_and_stale_page(self):
+        manager = SalesforceETLPipeline().db_manager
+        self.addCleanup(manager.engine.dispose)
+        manager.init_schema()
+        sample = {
+            "Id": "001999999999999AAA",
+            "Name": "Fresh",
+            "LastModifiedDate": "2026-04-01T00:00:00.000+0000",
+        }
+
+        def write(row):
+            return manager.upsert_records_with_history(sf_accounts, "Account", [transform_account(row)])
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(write, [sample, sample]))
+        self.assertEqual(sum(changes for _, changes in results), 1)
+        self.assertEqual(
+            write(dict(sample, Name="Old", LastModifiedDate="2026-01-01T00:00:00Z")), (0, 0)
+        )
+
+    def test_10_mock_service_owns_mutations_and_created_ids(self):
+        requests.post(self.source + "/mock/seed", timeout=5).raise_for_status()
+        change = requests.post(self.source + "/mock/mutate", timeout=5).json()
+        client = SalesforceClient(use_mock=True, instance_url=self.source)
+        self.addCleanup(client.session.close)
+        account = next(client.query("SELECT Id, AnnualRevenue FROM Account"))
+        self.assertEqual(
+            (account["Id"], account["AnnualRevenue"]), (change["record_id"], change["new_value"])
+        )
+        runner = SalesforceETLPipeline()
+        self.addCleanup(runner.db_manager.engine.dispose)
+        runner.run(objects=["accounts"])
+        counts = requests.post(self.source + "/mock/seed", timeout=5).json()
+        replay = runner.run(objects=["accounts"])
+        self.assertEqual(replay["accounts_synced"], counts["accounts_count"])
+        created = requests.post(
+            self.source + "/services/data/v59.0/sobjects/Account", json={"Name": "Sample"}, timeout=5
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(len(created.json()["id"]), 18)
+
 
 if __name__ == "__main__":
     unittest.main()

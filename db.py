@@ -4,10 +4,11 @@ Provides schema definitions, table initialization, change history tracking (audi
 and idempotent upserts for both PostgreSQL and SQLite.
 """
 
-import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
+
 from sqlalchemy import (
     Column,
     DateTime,
@@ -19,11 +20,14 @@ from sqlalchemy import (
     Table,
     Text,
     create_engine,
+    event,
+    func,
     select,
     text,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import make_url
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +93,11 @@ sf_field_history = Table(
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("object_type", String(50), nullable=False),  # e.g., 'Account', 'Contact', 'Opportunity'
-    Column("record_id", String(18), nullable=False),   # Salesforce 18-char ID
-    Column("field_name", String(100), nullable=False), # e.g., 'annual_revenue', 'stage_name'
+    Column("record_id", String(18), nullable=False),  # Salesforce 18-char ID
+    Column("field_name", String(100), nullable=False),  # e.g., 'annual_revenue', 'stage_name'
     Column("old_value", Text),
     Column("new_value", Text),
-    Column("changed_at", DateTime(timezone=True)),      # Salesforce LastModifiedDate
+    Column("changed_at", DateTime(timezone=True)),  # Salesforce LastModifiedDate
     Column("synced_at", DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)),
 )
 
@@ -102,7 +106,7 @@ sf_sync_history = Table(
     "sf_sync_history",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("status", String(20), nullable=False),       # 'SUCCESS', 'FAILED'
+    Column("status", String(20), nullable=False),  # 'SUCCESS', 'FAILED'
     Column("started_at", DateTime(timezone=True)),
     Column("completed_at", DateTime(timezone=True)),
     Column("duration_seconds", Float),
@@ -113,44 +117,70 @@ sf_sync_history = Table(
     Column("error_message", Text),
 )
 
+
+@event.listens_for(metadata, "after_create")
+def grant_studio_reads(metadata, conn, tables, **kwargs):
+    if conn.dialect.name == "postgresql" and tables:
+        reader = conn.exec_driver_sql(
+            "SELECT 1 FROM pg_roles WHERE rolname = 'sf_studio_reader' "
+            "AND pg_has_role(current_user, oid, 'MEMBER')"
+        ).scalar()
+        if reader:
+            # Only grant on tables defined here, never on unrelated public data.
+            for table in tables:
+                conn.exec_driver_sql(f"GRANT SELECT ON {table.name} TO sf_studio_reader")
+
+
 # Fields to ignore when diffing for history (metadata & raw payloads)
 IGNORED_DIFF_FIELDS = {"raw_data", "synced_at", "created_date", "last_modified_date"}
 
-class DatabaseManager:
-    def __init__(self, db_url: str):
-        self.db_url = db_url
-        self.is_sqlite = False
-        self.engine = self._init_engine(db_url)
 
-    def _init_engine(self, db_url: str):
+def utc(value):
+    if value is None:
+        return None
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def normalize(column, value):
+    if value is None or value == "":
+        return None
+    if isinstance(column.type, Float):
+        return float(value)
+    if isinstance(column.type, Numeric):
+        return Decimal(str(value)).quantize(Decimal(1).scaleb(-column.type.scale))
+    return value
+
+
+class DatabaseManager:
+    def __init__(self, db_url):
+        url = make_url(db_url)
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg2")
+        if url.drivername not in ("postgresql+psycopg2", "sqlite", "sqlite+pysqlite"):
+            raise ValueError("Expected a PostgreSQL or SQLite URL")
+        self.is_sqlite = url.get_backend_name() == "sqlite"
+        self.db_url = url
+        args = {"timeout": 15} if self.is_sqlite else {"connect_timeout": 5}
+        self.engine = create_engine(url, pool_pre_ping=True, connect_args=args, hide_parameters=True)
         try:
-            extra_args = {}
-            if "postgresql" in db_url:
-                extra_args["connect_args"] = {"connect_timeout": 3}
-            engine = create_engine(db_url, pool_pre_ping=True, **extra_args)
-            with engine.connect() as conn:
+            with self.engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
-            logger.info(f"Connected to database successfully ({db_url.split('@')[-1] if '@' in db_url else db_url})")
-            return engine
-        except Exception as e:
-            if "postgresql" in db_url:
-                logger.warning(f"PostgreSQL connection failed: {e}")
-                fallback_url = "sqlite:///local_salesforce_crm.db"
-                logger.warning(f"Falling back to local SQLite database: {fallback_url}")
-                logger.info("To use PostgreSQL, start your local PostgreSQL service and run setup_postgres.sh")
-                self.is_sqlite = True
-                self.db_url = fallback_url
-                fallback_engine = create_engine(fallback_url)
-                return fallback_engine
+        except Exception:
+            self.engine.dispose()
             raise
 
     def init_schema(self):
         """Creates tables if they do not exist."""
-        metadata.create_all(self.engine)
+        with self.engine.begin() as conn:
+            if self.is_sqlite:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('sf_schema_init'))")
+            metadata.create_all(conn)
         logger.info("Database schema initialized (including history tables).")
 
     def upsert_records_with_history(
-        self, table: Table, object_type: str, records: List[Dict[str, Any]]
+        self, table: Table, object_type: str, records: List[Dict[str, Any]], *, run_id=None, counter=None
     ) -> Tuple[int, int]:
         """
         Performs an idempotent upsert while automatically detecting field changes
@@ -159,104 +189,104 @@ class DatabaseManager:
         if not records:
             return 0, 0
 
-        now_utc = datetime.now(timezone.utc)
-        record_ids = [r["id"] for r in records if "id" in r]
-        history_entries = []
+        now = datetime.now(timezone.utc)
+        batch = {}
+        for row in records:
+            key = row.get("id")
+            if not key or len(key) > 18:
+                raise ValueError(f"Invalid {object_type} ID")
+            if key in batch:
+                raise ValueError(f"Duplicate {object_type} ID in batch")
+            batch[key] = row
 
         with self.engine.begin() as conn:
-            # 1. Fetch existing records to detect diffs
-            stmt = select(table).where(table.c.id.in_(record_ids))
-            existing_rows = conn.execute(stmt).fetchall()
-            existing_map = {row._mapping["id"]: row._mapping for row in existing_rows}
-
-            for rec in records:
-                rec_id = rec.get("id")
-                if not rec_id:
+            # Serialize the read, diff and write together, including rows that do
+            # not yet exist. Locks are released on commit or rollback.
+            if self.is_sqlite:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": table.name})
+            existing = {
+                r["id"]: r
+                for r in conn.execute(select(table).where(table.c.id.in_(batch.keys()))).mappings()
+            }
+            history, accepted = [], []
+            for key, row in batch.items():
+                prior = existing.get(key)
+                stamp = utc(row.get("last_modified_date"))
+                previous_stamp = utc(prior["last_modified_date"]) if prior else None
+                if previous_stamp and (not stamp or stamp < previous_stamp):
                     continue
 
-                if rec_id in existing_map:
-                    old_row = existing_map[rec_id]
-                    # Check each field for changes
-                    for col_name, new_val in rec.items():
-                        if col_name in IGNORED_DIFF_FIELDS or col_name == "id":
-                            continue
-
-                        old_val = old_row.get(col_name)
-
-                        # Normalize string representations for comparison
-                        old_str = "" if old_val is None else str(old_val)
-                        new_str = "" if new_val is None else str(new_val)
-
-                        if old_str != new_str:
-                            history_entries.append({
-                                "object_type": object_type,
-                                "record_id": rec_id,
-                                "field_name": col_name,
-                                "old_value": old_str if old_val is not None else None,
-                                "new_value": new_str if new_val is not None else None,
-                                "changed_at": rec.get("last_modified_date") or now_utc,
-                                "synced_at": now_utc,
-                            })
+                values = {name: normalize(table.c[name], value) for name, value in row.items()}
+                if prior is None:
+                    changes = [("__created__", None, "RECORD_CREATED")]
+                    changed_at = row.get("created_date")
                 else:
-                    # New record inserted
-                    history_entries.append({
-                        "object_type": object_type,
-                        "record_id": rec_id,
-                        "field_name": "__created__",
-                        "old_value": None,
-                        "new_value": "RECORD_CREATED",
-                        "changed_at": rec.get("created_date") or now_utc,
-                        "synced_at": now_utc,
-                    })
+                    changes = [
+                        (name, prior[name], value)
+                        for name, value in values.items()
+                        if name not in IGNORED_DIFF_FIELDS and name != "id" and prior[name] != value
+                    ]
+                    changed_at = stamp
 
-            # 2. Log history diffs
-            if history_entries:
-                conn.execute(sf_field_history.insert(), history_entries)
-
-            # 3. Perform Upsert
-            dialect_name = self.engine.dialect.name
-            if dialect_name == "postgresql":
-                for rec in records:
-                    upsert_stmt = pg_insert(table).values(**rec)
-                    update_dict = {
-                        col.name: upsert_stmt.excluded[col.name]
-                        for col in table.columns
-                        if col.name != "id"
-                    }
-                    upsert_stmt = upsert_stmt.on_conflict_do_update(
-                        index_elements=["id"],
-                        set_=update_dict
+                for field, old, new in changes:
+                    history.append(
+                        dict(
+                            object_type=object_type,
+                            record_id=key,
+                            field_name=field,
+                            old_value=None if old is None else str(old),
+                            new_value=None if new is None else str(new),
+                            changed_at=changed_at or now,
+                            synced_at=now,
+                        )
                     )
-                    conn.execute(upsert_stmt)
-            else:
-                for rec in records:
-                    upsert_stmt = sqlite_insert(table).values(**rec)
-                    update_dict = {
-                        col.name: upsert_stmt.excluded[col.name]
-                        for col in table.columns
-                        if col.name != "id"
-                    }
-                    upsert_stmt = upsert_stmt.on_conflict_do_update(
-                        index_elements=["id"],
-                        set_=update_dict
-                    )
-                    conn.execute(upsert_stmt)
+                accepted.append(values)
 
-        return len(records), len(history_entries)
+            if history:
+                for start in range(0, len(history), 500):
+                    conn.execute(sf_field_history.insert().values(history[start : start + 500]))
+            if accepted:
+                insert = (sqlite_insert if self.is_sqlite else pg_insert)(table).values(accepted)
+                stmt = insert.on_conflict_do_update(
+                    index_elements=["id"],
+                    set_={
+                        col.name: insert.excluded[col.name] for col in table.columns if col.name != "id"
+                    },
+                )
+                conn.execute(stmt)
+            if run_id is not None:
+                # Persist progress together with the batch. A process crash
+                # cannot leave committed rows ahead of their audit counts.
+                run = sf_sync_history
+                conn.execute(
+                    run.update()
+                    .where(run.c.id == run_id)
+                    .values(
+                        {
+                            counter: run.c[counter] + len(accepted),
+                            "history_changes_logged": run.c.history_changes_logged + len(history),
+                        }
+                    )
+                )
+
+        return len(accepted), len(history)
 
     def log_sync_run(
         self,
         status: str,
         started_at: datetime,
-        completed_at: datetime,
+        completed_at: Optional[datetime],
         accounts_synced: int = 0,
         contacts_synced: int = 0,
         opportunities_synced: int = 0,
         history_changes_logged: int = 0,
-        error_message: Optional[str] = None
+        error_message: Optional[str] = None,
+        run_id: Optional[int] = None,
     ) -> int:
         """Records the pipeline run details into sf_sync_history."""
-        duration = (completed_at - started_at).total_seconds()
+        duration = (completed_at - started_at).total_seconds() if completed_at else None
         entry = {
             "status": status,
             "started_at": started_at,
@@ -266,13 +296,18 @@ class DatabaseManager:
             "contacts_synced": contacts_synced,
             "opportunities_synced": opportunities_synced,
             "history_changes_logged": history_changes_logged,
-            "error_message": error_message
+            "error_message": error_message,
         }
         with self.engine.begin() as conn:
+            if run_id is not None:
+                conn.execute(
+                    sf_sync_history.update().where(sf_sync_history.c.id == run_id).values(**entry)
+                )
+                return run_id
             result = conn.execute(sf_sync_history.insert().values(**entry))
             return result.inserted_primary_key[0] if result.inserted_primary_key else 0
 
     def get_record_count(self, table_name: str) -> int:
         with self.engine.connect() as conn:
-            result = conn.execute(text(f"SELECT count(*) FROM {table_name}"))
+            result = conn.execute(select(func.count()).select_from(metadata.tables[table_name]))
             return result.scalar() or 0

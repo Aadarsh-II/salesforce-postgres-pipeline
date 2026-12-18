@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # Local PostgreSQL database where CRM data is saved
   postgres:
@@ -11,8 +9,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
+      - ./studio_reader.sql:/docker-entrypoint-initdb.d/reader.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-salesforce_crm}"]
@@ -29,7 +28,7 @@ services:
     restart: unless-stopped
     command: ["python", "mock_salesforce_api.py"]
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     environment:
       - MOCK_PORT=8001
       - MOCK_HOST=0.0.0.0
@@ -50,7 +49,9 @@ services:
     environment:
       - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
       - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
+      - USE_BULK_API=${USE_BULK_API:-false}
+      - BATCH_SIZE=${BATCH_SIZE:-200}
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
       - AUTH_METHOD=${AUTH_METHOD:-password}
       - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
       - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID:-}
@@ -72,7 +73,7 @@ services:
     restart: unless-stopped
     command: ["python", "web_server.py"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,9 +81,16 @@ services:
         condition: service_started
     environment:
       - PORT=8000
+      - STUDIO_HOST=0.0.0.0
+      - STUDIO_SQL_ENABLED=${STUDIO_SQL_ENABLED:-true}
+      - STUDIO_ADMIN_PASSWORD=${STUDIO_ADMIN_PASSWORD:?Set STUDIO_ADMIN_PASSWORD in .env}
+      - STUDIO_VIEWER_PASSWORD=${STUDIO_VIEWER_PASSWORD:-}
+      - WEBHOOK_URL=${WEBHOOK_URL:-}
       - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
       - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
+      - USE_BULK_API=${USE_BULK_API:-false}
+      - BATCH_SIZE=${BATCH_SIZE:-200}
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
       - AUTH_METHOD=${AUTH_METHOD:-password}
       - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
       - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID:-}

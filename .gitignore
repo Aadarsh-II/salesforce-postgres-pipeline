@@ -23,3 +23,9 @@ __pycache__/
 
 # macOS
 .DS_Store
+*.key
+*.pem
+server.crt
+.env.*
+!.env.example
+.ruff_cache/

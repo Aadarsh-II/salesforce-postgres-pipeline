@@ -13,9 +13,11 @@ import json
 import logging
 import os
 import sys
-import time
+from contextlib import closing
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from itertools import islice
+from typing import Optional
+
 from dotenv import load_dotenv
 
 from db import (
@@ -23,20 +25,19 @@ from db import (
     sf_accounts,
     sf_contacts,
     sf_opportunities,
-    sf_field_history,
-    sf_sync_history,
 )
-from salesforce_client import SalesforceClient
+from settings import SalesforceConfig, database_url
 from webhook import WebhookNotifier
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)]
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("ETLPipeline")
 
 load_dotenv()
+
 
 def parse_sf_timestamp(val):
     if not val:
@@ -44,8 +45,9 @@ def parse_sf_timestamp(val):
     try:
         clean_val = val.replace("+0000", "+00:00")
         return datetime.fromisoformat(clean_val)
-    except Exception:
-        return None
+    except ValueError as exc:
+        raise ValueError("Invalid Salesforce timestamp") from exc
+
 
 def transform_account(rec: dict) -> dict:
     return {
@@ -61,8 +63,9 @@ def transform_account(rec: dict) -> dict:
         "billing_country": rec.get("BillingCountry"),
         "created_date": parse_sf_timestamp(rec.get("CreatedDate")),
         "last_modified_date": parse_sf_timestamp(rec.get("LastModifiedDate")),
-        "raw_data": json.dumps(rec)
+        "raw_data": json.dumps(rec),
     }
+
 
 def transform_contact(rec: dict) -> dict:
     return {
@@ -75,8 +78,9 @@ def transform_contact(rec: dict) -> dict:
         "phone": rec.get("Phone"),
         "created_date": parse_sf_timestamp(rec.get("CreatedDate")),
         "last_modified_date": parse_sf_timestamp(rec.get("LastModifiedDate")),
-        "raw_data": json.dumps(rec)
+        "raw_data": json.dumps(rec),
     }
+
 
 def transform_opportunity(rec: dict) -> dict:
     return {
@@ -89,169 +93,121 @@ def transform_opportunity(rec: dict) -> dict:
         "close_date": rec.get("CloseDate"),
         "created_date": parse_sf_timestamp(rec.get("CreatedDate")),
         "last_modified_date": parse_sf_timestamp(rec.get("LastModifiedDate")),
-        "raw_data": json.dumps(rec)
+        "raw_data": json.dumps(rec),
     }
 
+
+OBJECTS = {
+    "accounts": (
+        "Account",
+        sf_accounts,
+        transform_account,
+        "Id, Name, Type, Industry, AnnualRevenue, Phone, Website, BillingCity, BillingState, BillingCountry",
+    ),
+    "contacts": (
+        "Contact",
+        sf_contacts,
+        transform_contact,
+        "Id, AccountId, FirstName, LastName, Title, Email, Phone",
+    ),
+    "opportunities": (
+        "Opportunity",
+        sf_opportunities,
+        transform_opportunity,
+        "Id, AccountId, Name, StageName, Amount, Probability, CloseDate",
+    ),
+}
+
+
 class SalesforceETLPipeline:
-    def __init__(self, use_bulk_api: Optional[bool] = None):
-        use_mock = os.getenv("USE_MOCK_SALESFORCE", "true").lower() in ("true", "1", "yes")
-        instance_url = os.getenv("SALESFORCE_INSTANCE_URL", "http://127.0.0.1:8001")
-        db_url = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/salesforce_crm")
-
-        if use_bulk_api is None:
-            self.use_bulk_api = os.getenv("USE_BULK_API", "false").lower() in ("true", "1", "yes")
-        else:
-            self.use_bulk_api = use_bulk_api
-
-        self.sf_client = SalesforceClient(
-            instance_url=instance_url,
-            login_url=os.getenv("SALESFORCE_LOGIN_URL", "https://login.salesforce.com"),
-            client_id=os.getenv("SALESFORCE_CLIENT_ID"),
-            client_secret=os.getenv("SALESFORCE_CLIENT_SECRET"),
-            username=os.getenv("SALESFORCE_USERNAME"),
-            password=os.getenv("SALESFORCE_PASSWORD"),
-            security_token=os.getenv("SALESFORCE_SECURITY_TOKEN"),
-            auth_method=os.getenv("AUTH_METHOD", "password"),
-            jwt_key_file=os.getenv("SALESFORCE_JWT_KEY_FILE"),
-            jwt_key_pem=os.getenv("SALESFORCE_JWT_KEY_PEM"),
-            api_version=os.getenv("SALESFORCE_API_VERSION", "v59.0"),
-            use_mock=use_mock
-        )
-
-        self.db_manager = DatabaseManager(db_url)
+    def __init__(self, use_bulk_api: Optional[bool] = None, *, config=None, manager=None):
+        config = config or SalesforceConfig.from_env()
+        self.use_bulk_api = config.use_bulk_api if use_bulk_api is None else use_bulk_api
+        self.sf_client = config.client()
+        self.db_manager = manager or DatabaseManager(database_url())
         self.notifier = WebhookNotifier()
+        self.batch_size = int(os.getenv("BATCH_SIZE", "200"))
+        if not 1 <= self.batch_size <= 1000:
+            raise ValueError("BATCH_SIZE must be between 1 and 1000")
 
-    def _fetch_records(self, soql: str, object_name: str) -> list:
+    def _sync(self, key, metrics, progress, run_id):
+        name, table, transform, fields = OBJECTS[key]
+        soql = f"SELECT {fields}, CreatedDate, LastModifiedDate FROM {name}"
         if self.use_bulk_api:
-            logger.info(f"Extracting {object_name} records using Salesforce Bulk API 2.0...")
-            records = self.sf_client.bulk_query_all(soql)
+            source = self.sf_client.iter_bulk_query(soql, page_size=self.batch_size)
         else:
-            logger.info(f"Extracting {object_name} records using Salesforce REST Query API...")
-            records = self.sf_client.query_all(soql)
-        logger.info(f"Extracted {len(records)} {object_name} records.")
-        return records
+            source = self.sf_client.query(soql)
 
-    def sync_accounts(self) -> tuple:
-        soql = (
-            "SELECT Id, Name, Type, Industry, AnnualRevenue, Phone, Website, "
-            "BillingCity, BillingState, BillingCountry, CreatedDate, LastModifiedDate "
-            "FROM Account"
-        )
-        raw_records = self._fetch_records(soql, "Account")
-        transformed = [transform_account(r) for r in raw_records]
-        upserted, diffs = self.db_manager.upsert_records_with_history(sf_accounts, "Account", transformed)
-        logger.info(f"Upserted {upserted} Accounts (logged {diffs} field changes).")
-        return upserted, diffs
+        with closing(source):
+            while batch := list(islice(source, self.batch_size)):
+                accepted, changes = self.db_manager.upsert_records_with_history(
+                    table, name, [transform(r) for r in batch], run_id=run_id, counter=f"{key}_synced"
+                )
+                # A batch contributes to the run only after both writes commit.
+                metrics[f"{key}_synced"] += accepted
+                metrics["history_changes_logged"] += changes
+                progress("3. EXTRACTION & LOAD", f"{name}: {accepted} synced, {changes} changes")
 
-    def sync_contacts(self) -> tuple:
-        soql = (
-            "SELECT Id, AccountId, FirstName, LastName, Title, Email, Phone, "
-            "CreatedDate, LastModifiedDate "
-            "FROM Contact"
-        )
-        raw_records = self._fetch_records(soql, "Contact")
-        transformed = [transform_contact(r) for r in raw_records]
-        upserted, diffs = self.db_manager.upsert_records_with_history(sf_contacts, "Contact", transformed)
-        logger.info(f"Upserted {upserted} Contacts (logged {diffs} field changes).")
-        return upserted, diffs
+    def run(self, *, objects=None, progress=None):
+        selected = tuple(OBJECTS if objects is None else objects)
+        if not selected or not set(selected) <= OBJECTS.keys():
+            raise ValueError("Select at least one supported object")
+        started = datetime.now(timezone.utc)
+        metrics = {f"{k}_synced": 0 for k in OBJECTS}
+        metrics["history_changes_logged"] = 0
 
-    def sync_opportunities(self) -> tuple:
-        soql = (
-            "SELECT Id, AccountId, Name, StageName, Amount, Probability, CloseDate, "
-            "CreatedDate, LastModifiedDate "
-            "FROM Opportunity"
-        )
-        raw_records = self._fetch_records(soql, "Opportunity")
-        transformed = [transform_opportunity(r) for r in raw_records]
-        upserted, diffs = self.db_manager.upsert_records_with_history(sf_opportunities, "Opportunity", transformed)
-        logger.info(f"Upserted {upserted} Opportunities (logged {diffs} field changes).")
-        return upserted, diffs
+        def report(step, message):
+            logger.info(message)
+            if progress:
+                progress(step, message, dict(metrics))
 
-    def run(self):
-        started_at = datetime.now(timezone.utc)
-        start_time = time.time()
-        logger.info("==========================================")
-        logger.info("Starting Salesforce -> Database ETL Sync (v2.0)")
-        logger.info(f"Extraction Mode: {'Bulk API 2.0 (High Volume)' if self.use_bulk_api else 'Standard REST Query API'}")
-        logger.info("==========================================")
+        run_id = None
 
-        acc_count = con_count = opp_count = total_diffs = 0
+        def record(status, error=None):
+            completed = datetime.now(timezone.utc)
+            self.db_manager.log_sync_run(
+                status, started, completed, error_message=error, run_id=run_id, **metrics
+            )
+
+        def notify(status, error=None):
+            result = dict(
+                metrics,
+                status=status,
+                duration_seconds=(datetime.now(timezone.utc) - started).total_seconds(),
+            )
+            try:
+                self.notifier.send_notification(status, result, error_message=error)
+            except Exception:
+                logger.warning("Could not deliver %s notification", status)
+            return result
 
         try:
-            # 1. Initialize schema
+            report("1. SCHEMA INIT", "Checking database schema")
             self.db_manager.init_schema()
-
-            # 2. Authenticate
+            run_id = self.db_manager.log_sync_run("RUNNING", started, None)
+            report("2. AUTHENTICATION", "Authenticating Salesforce client")
             self.sf_client.authenticate()
-
-            # 3. Synchronize core CRM data
-            acc_count, acc_diffs = self.sync_accounts()
-            con_count, con_diffs = self.sync_contacts()
-            opp_count, opp_diffs = self.sync_opportunities()
-
-            total_diffs = acc_diffs + con_diffs + opp_diffs
-            completed_at = datetime.now(timezone.utc)
-            duration = time.time() - start_time
-
-            # 4. Record execution to sf_sync_history
-            self.db_manager.log_sync_run(
-                status="SUCCESS",
-                started_at=started_at,
-                completed_at=completed_at,
-                accounts_synced=acc_count,
-                contacts_synced=con_count,
-                opportunities_synced=opp_count,
-                history_changes_logged=total_diffs
-            )
-
-            # 5. Send Webhook Notification
-            metrics = {
-                "status": "SUCCESS",
-                "duration_seconds": duration,
-                "accounts_synced": acc_count,
-                "contacts_synced": con_count,
-                "opportunities_synced": opp_count,
-                "history_changes_logged": total_diffs
-            }
-            self.notifier.send_notification("SUCCESS", metrics)
-
-            logger.info("==========================================")
-            logger.info("ETL Sync Completed Successfully!")
-            logger.info(f" - Accounts Synced:      {acc_count}")
-            logger.info(f" - Contacts Synced:      {con_count}")
-            logger.info(f" - Opportunities Synced: {opp_count}")
-            logger.info(f" - History Diffs Logged: {total_diffs}")
-            logger.info(f" - Total Time:           {duration:.2f}s")
-            logger.info("==========================================")
-            return metrics
-
-        except Exception as e:
-            completed_at = datetime.now(timezone.utc)
-            duration = time.time() - start_time
-            logger.error(f"ETL Sync Failed: {e}", exc_info=True)
-
-            self.db_manager.log_sync_run(
-                status="FAILED",
-                started_at=started_at,
-                completed_at=completed_at,
-                accounts_synced=acc_count,
-                contacts_synced=con_count,
-                opportunities_synced=opp_count,
-                history_changes_logged=total_diffs,
-                error_message=str(e)
-            )
-
-            metrics = {
-                "status": "FAILED",
-                "duration_seconds": duration,
-                "accounts_synced": acc_count,
-                "contacts_synced": con_count,
-                "opportunities_synced": opp_count,
-                "history_changes_logged": total_diffs
-            }
-            self.notifier.send_notification("FAILED", metrics, error_message=str(e))
+            for key in selected:
+                report(
+                    "3. EXTRACTION & LOAD",
+                    f"Loading {key} via {'Bulk' if self.use_bulk_api else 'REST'}",
+                )
+                self._sync(key, metrics, report, run_id)
+            report("4. AUDIT & LOGGING", "Recording committed totals")
+            record("SUCCESS")
+        except Exception as exc:
+            # Database exceptions can include credentials and raw CRM values.
+            reason = f"{type(exc).__name__} during sync"
+            try:
+                record("FAILED", reason)
+            except Exception:
+                logger.error("Could not persist failed run")
+            notify("FAILED", reason)
             raise
+        finally:
+            self.sf_client.session.close()
+        return notify("SUCCESS")
+
 
 if __name__ == "__main__":
-    pipeline = SalesforceETLPipeline()
-    pipeline.run()
+    SalesforceETLPipeline().run()

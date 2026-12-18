@@ -36,7 +36,7 @@ function Header({ overview, autoRefresh, onToggleAutoRefresh, onQuickRun }) {
   const isMock = overview?.salesforce?.use_mock ?? true;
   const isBulk = overview?.salesforce?.use_bulk_api ?? false;
   const isSqlite = overview?.database?.is_sqlite ?? true;
-  const dbDialect = isSqlite ? "SQLite" : "PostgreSQL";
+  const dbDialect = !overview ? "Unavailable" : isSqlite ? "SQLite" : "PostgreSQL";
 
   return (
     <header className="h-14 bg-dbx-sidebar border-b border-dbx-border flex items-center justify-between px-4 z-30 sticky top-0">
@@ -83,14 +83,13 @@ function Header({ overview, autoRefresh, onToggleAutoRefresh, onQuickRun }) {
           <span>{autoRefresh ? "Auto-Refresh (ON)" : "Auto-Refresh (10s)"}</span>
         </button>
 
-        {/* Quick Run Button */}
-        <button
+        {overview?.role === "admin" && <button
           onClick={onQuickRun}
           className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-dbx-flame hover:bg-red-600 text-white font-medium text-xs shadow-md shadow-red-500/20 transition active:scale-95"
         >
           <i data-lucide="play" className="w-3.5 h-3.5 fill-current"></i>
           <span>Run Pipeline</span>
-        </button>
+        </button>}
       </div>
     </header>
   );
@@ -101,7 +100,7 @@ function Header({ overview, autoRefresh, onToggleAutoRefresh, onQuickRun }) {
 // ----------------------------------------------------------------------
 function Sidebar({ activeTab, onTabChange, overview }) {
   const isSqlite = overview?.database?.is_sqlite ?? true;
-  const dbDialect = isSqlite ? "SQLite" : "PostgreSQL";
+  const dbDialect = !overview ? "Unavailable" : isSqlite ? "SQLite" : "PostgreSQL";
 
   const navItems = [
     { id: "overview", label: "Overview & Health", icon: "layout-dashboard", color: "text-dbx-cyan" },
@@ -116,7 +115,11 @@ function Sidebar({ activeTab, onTabChange, overview }) {
       <nav className="flex flex-col gap-1">
         <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Workspace</div>
 
-        {navItems.map((item) => {
+        {navItems.filter(item => {
+          if (["connections", "jobs"].includes(item.id)) return overview?.role === "admin";
+          if (["sql", "audit"].includes(item.id)) return overview?.sql_enabled;
+          return true;
+        }).map((item) => {
           const isActive = activeTab === item.id;
           return (
             <button
@@ -134,6 +137,7 @@ function Sidebar({ activeTab, onTabChange, overview }) {
           );
         })}
 
+        {overview?.role === "admin" && overview.salesforce.use_mock && <>
         <div className="pt-4 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Test Playground</div>
         <button
           onClick={() => onTabChange("mock")}
@@ -146,14 +150,15 @@ function Sidebar({ activeTab, onTabChange, overview }) {
           <i data-lucide="flask-conical" className="w-4 h-4 text-pink-400"></i>
           <span>Mock Data Playground</span>
         </button>
+        </>}
       </nav>
 
       <div className="p-3 bg-dbx-panel/40 rounded-lg border border-dbx-border text-xs flex flex-col gap-1 text-slate-400">
         <div className="flex items-center justify-between">
           <span className="text-[11px]">Sync Engine</span>
-          <span className="text-[10px] font-mono text-emerald-400">ONLINE</span>
+          <span className="text-[10px] font-mono text-emerald-400">{overview ? "ONLINE" : "UNAVAILABLE"}</span>
         </div>
-        <div className="text-[10px] text-slate-400 truncate">{dbDialect} Connected</div>
+        <div className="text-[10px] text-slate-400 truncate">{overview ? dbDialect + " Connected" : "Check connection"}</div>
       </div>
     </aside>
   );
@@ -168,7 +173,7 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
   const isMock = overview?.salesforce?.use_mock ?? true;
   const isBulk = overview?.salesforce?.use_bulk_api ?? false;
   const isSqlite = overview?.database?.is_sqlite ?? true;
-  const dbDialect = isSqlite ? "SQLite" : "PostgreSQL";
+  const dbDialect = !overview ? "Unavailable" : isSqlite ? "SQLite" : "PostgreSQL";
 
   return (
     <div className="flex flex-col gap-6">
@@ -289,7 +294,7 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
               </span>
             </div>
             <div className="text-[11px] text-slate-400">REST / Bulk API (Accounts, Contacts, Deals)</div>
-            <div className="text-[10px] font-mono text-slate-400 truncate">{overview?.salesforce?.instance_url}</div>
+            <div className="text-[10px] font-mono text-slate-400 truncate">{isMock ? overview?.salesforce?.instance_url : "Assigned at login"}</div>
           </div>
 
           <div className="hidden md:flex flex-col items-center text-slate-400">
@@ -320,12 +325,12 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
               </span>
             </div>
             <div className="text-[11px] text-slate-400">Structured Tables + Audit Log</div>
-            <div className="text-[10px] font-mono text-slate-400 truncate">{overview?.database?.url}</div>
+            <div className="text-[10px] font-mono text-slate-400 truncate">{overview?.database?.database}</div>
           </div>
         </div>
       </div>
 
-      {/* SQL Studio Quick Access Banner */}
+      {overview?.sql_enabled && (
       <div className="bg-dbx-panel border border-dbx-border rounded-xl p-5 flex items-center justify-between">
         <div className="flex items-center gap-4">
           <div className="w-10 h-10 rounded-lg bg-dbx-purple/10 border border-dbx-purple/30 flex items-center justify-center">
@@ -343,7 +348,7 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
           <i data-lucide="play" className="w-3.5 h-3.5 fill-current"></i>
           <span>Open SQL Studio</span>
         </button>
-      </div>
+      </div>)}
     </div>
   );
 }
@@ -352,47 +357,35 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
 // Tab 2: Connection Manager Component
 // ----------------------------------------------------------------------
 function ConnectionTab({ onShowToast, onRefreshOverview }) {
-  const [sfConfig, setSfConfig] = useState({
-    use_mock: true,
-    use_bulk_api: false,
-    instance_url: "http://127.0.0.1:8001",
-    login_url: "https://login.salesforce.com",
-    auth_method: "password",
-    client_id: "",
-    username: "",
-    password: "",
-    security_token: "",
-    api_version: "v59.0"
-  });
-
-  const [dbConfig, setDbConfig] = useState({
-    database_url: "postgresql://postgres:postgres@localhost:5432/salesforce_crm",
-    host: "localhost",
-    port: 5432,
-    database: "salesforce_crm",
-    user: "postgres",
-    password: "",
-    dialect: "postgresql"
-  });
+  const [saved, setSaved] = useState(null);
+  const [sfConfig, setSfConfig] = useState({});
+  const [dbConfig, setDbConfig] = useState({});
+  const [configError, setConfigError] = useState("");
+  const changes = (draft, original) =>
+    Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
+      value !== original?.[key] && value !== ""
+    ));
+  const dbChanges = () => dbConfig.database_url
+    ? { database_url: dbConfig.database_url }
+    : changes(dbConfig, saved.database);
 
   const [testingSf, setTestingSf] = useState(false);
   const [testingDb, setTestingDb] = useState(false);
   const [sfTestResult, setSfTestResult] = useState(null);
   const [dbTestResult, setDbTestResult] = useState(null);
 
+  const loadSettings = async () => {
+    const res = await fetch("/api/connection/status");
+    if (!res.ok) throw new Error("Administrator access and a working database are required.");
+    const data = await res.json();
+    setSaved(data);
+    setSfConfig(data.salesforce);
+    setDbConfig(data.database);
+  };
   useEffect(() => {
-    fetch("/api/connection/status")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.salesforce) {
-          setSfConfig((prev) => ({ ...prev, ...data.salesforce }));
-        }
-        if (data.database) {
-          setDbConfig((prev) => ({ ...prev, ...data.database }));
-        }
-      })
-      .catch((err) => console.error("Error loading connection status:", err));
+    loadSettings().catch((e) => setConfigError(e.message));
   }, []);
+  if (!saved) return <p>{configError || "Loading connection settings…"}</p>;
 
   const handleTestSf = async () => {
     setTestingSf(true);
@@ -425,7 +418,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
       const res = await fetch("/api/connection/test-db", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dbConfig)
+        body: JSON.stringify(dbChanges())
       });
       const data = await res.json();
       setDbTestResult(data);
@@ -444,15 +437,18 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
 
   const handleSaveSettings = async () => {
     try {
-      await fetch("/api/connection/save", {
+      const res = await fetch("/api/connection/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ salesforce: sfConfig, database: dbConfig })
+        body: JSON.stringify({ salesforce: changes(sfConfig, saved.salesforce), database: dbChanges() })
       });
-      onShowToast("Connection settings saved and applied!", "success");
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.detail || "Unable to save settings");
+      await loadSettings();
+      onShowToast(result.message, "success");
       onRefreshOverview();
     } catch (err) {
-      onShowToast("Failed to save settings", "error");
+      onShowToast(err.message, "error");
     }
   };
 
@@ -468,7 +464,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
           className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-2 shadow-md transition"
         >
           <i data-lucide="check" className="w-3.5 h-3.5"></i>
-          <span>Save & Apply Settings</span>
+          <span>Apply to Studio session</span>
         </button>
       </div>
 
@@ -493,11 +489,11 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
 
           <div className="flex flex-col gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 mb-1">Instance URL / Mock Server URL</label>
+              <label className="block text-slate-400 mb-1">Mock server URL (live instance assigned at login)</label>
               <input
                 type="text"
                 value={sfConfig.instance_url}
-                onChange={(e) => setSfConfig({ ...sfConfig, instance_url: e.target.value })}
+                readOnly title="Configured on the server"
                 className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-dbx-cyan outline-none"
               />
             </div>
@@ -507,7 +503,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
               <input
                 type="text"
                 value={sfConfig.login_url}
-                onChange={(e) => setSfConfig({ ...sfConfig, login_url: e.target.value })}
+                readOnly title="Configured on the server"
                 className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-dbx-cyan outline-none"
               />
             </div>
@@ -521,7 +517,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
                   className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white text-xs outline-none"
                 >
                   <option value="password">Username-Password</option>
-                  <option value="jwt_bearer">JWT Bearer Flow</option>
+                  <option value="jwt">JWT Bearer Flow</option>
                 </select>
               </div>
               <div>
@@ -568,6 +564,14 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
                   className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white font-mono text-xs outline-none"
                 />
               </div>
+              {sfConfig.auth_method === "jwt" ? (
+                <p>JWT signing uses the key configured on the server.</p>
+              ) : <>
+              <label>Client secret
+                <input type="password" value={sfConfig.client_secret || ""}
+                  onChange={(e) => setSfConfig({ ...sfConfig, client_secret: e.target.value })}
+                  placeholder="Leave blank to keep saved secret" className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2" />
+              </label>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-400 mb-1">Password</label>
@@ -590,6 +594,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
                   />
                 </div>
               </div>
+              </>}
             </div>
           </div>
 
@@ -613,7 +618,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
               }`}
             >
               <strong>{sfTestResult.success ? "SUCCESS:" : "FAILED:"}</strong> {sfTestResult.message} ({sfTestResult.latency_ms}ms)
-              {sfTestResult.token_preview && <div className="opacity-75 mt-1">Token: {sfTestResult.token_preview}</div>}
+
             </div>
           )}
         </div>
@@ -632,16 +637,17 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
 
           <div className="flex flex-col gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 mb-1">Database URL (Connection String)</label>
+              <label className="block text-slate-400 mb-1">Replace PostgreSQL URL (optional)</label>
               <input
-                type="text"
-                value={dbConfig.database_url}
+                type="password" placeholder="Leave blank to keep the current connection"
+                value={dbConfig.database_url || ""}
                 onChange={(e) => setDbConfig({ ...dbConfig, database_url: e.target.value })}
                 className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-dbx-cyan outline-none"
               />
-              <p className="text-[10px] text-slate-400 mt-1">If PostgreSQL is unreachable, the system automatically falls back to SQLite.</p>
+              <p className="text-[10px] text-slate-400 mt-1">Changes apply to this Studio process until restart. Scheduled runs use server settings. Enter a replacement URL or edit individual fields.</p>
             </div>
 
+            <fieldset disabled={!!dbConfig.database_url || dbConfig.is_sqlite} className="flex flex-col gap-3 disabled:opacity-50">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-400 mb-1">Host</label>
@@ -694,6 +700,7 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
                 className="w-full bg-dbx-card border border-dbx-border rounded-lg px-3 py-2 text-white font-mono text-xs outline-none"
               />
             </div>
+            </fieldset>
           </div>
 
           <div className="flex items-center gap-3 pt-3 border-t border-dbx-border">
@@ -730,13 +737,13 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
 // ----------------------------------------------------------------------
 // Tab 3: Integration Job Runner Component
 // ----------------------------------------------------------------------
-function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
+function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSchema }) {
   const [syncObjects, setSyncObjects] = useState({
     accounts: true,
     contacts: true,
     opportunities: true
   });
-  const [useBulkApi, setUseBulkApi] = useState(false);
+  const [useBulkApi, setUseBulkApi] = useState(null);
   const [runningJobId, setRunningJobId] = useState(null);
   const [jobLogs, setJobLogs] = useState([]);
   const [currentStep, setCurrentStep] = useState("init");
@@ -764,14 +771,16 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
     }
   }, [jobLogs]);
 
-  const pollJobStatus = useCallback(
-    (jobId) => {
-      const interval = setInterval(async () => {
+  useEffect(() => {
+    if (!runningJobId || runningJobId === "pending") return;
+    let cancelled = false;
+    let timer;
+    const poll = async () => {
         try {
-          const res = await fetch(`/api/jobs/status/${jobId}`);
-          if (!res.ok) return;
+          const res = await fetch(`/api/jobs/status/${runningJobId}`);
           const data = await res.json();
-
+          if (cancelled) return;
+          if (!res.ok) throw new Error(data.detail || "Job unavailable");
           // Cap logs in state to avoid memory bloat
           if (data.logs) {
             setJobLogs(data.logs.slice(-500));
@@ -789,7 +798,6 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
           }
 
           if (data.status === "SUCCESS" || data.status === "FAILED") {
-            clearInterval(interval);
             setRunningJobId(null);
             if (data.status === "SUCCESS") {
               onShowToast(`Sync completed successfully in ${data.duration_seconds}s!`, "success");
@@ -799,14 +807,19 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
             onRefreshOverview();
             fetchHistory();
             onRefreshSchema();
+            return;
           }
+          timer = setTimeout(poll, 500);
         } catch (err) {
-          console.error("Error polling job status:", err);
+          if (!cancelled) {
+            setRunningJobId(null);
+            onShowToast(err.message, "error");
+          }
         }
-      }, 500);
-    },
-    [onShowToast, onRefreshOverview, fetchHistory, onRefreshSchema]
-  );
+    };
+    poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [runningJobId, onShowToast, onRefreshOverview, fetchHistory, onRefreshSchema]);
 
   const triggerRun = async () => {
     setRunningJobId("pending");
@@ -825,9 +838,9 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
         })
       });
       const data = await res.json();
+      if (!res.ok || !data.job_id) throw new Error(data.detail || "Job could not start");
       setRunningJobId(data.job_id);
       onShowToast(`Job #${data.job_id} initiated!`, "info");
-      pollJobStatus(data.job_id);
     } catch (err) {
       setRunningJobId(null);
       onShowToast(`Failed to trigger job: ${err.message}`, "error");
@@ -895,13 +908,18 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
           <label className="flex items-center gap-1.5 cursor-pointer text-amber-300 hover:text-amber-200 text-xs font-semibold">
             <input
               type="checkbox"
-              checked={useBulkApi}
+              checked={useBulkApi ?? defaultBulk}
               onChange={(e) => setUseBulkApi(e.target.checked)}
               className="rounded bg-dbx-card border-dbx-border text-amber-500"
             />
             <i data-lucide="layers" className="w-3.5 h-3.5"></i>
             <span>Bulk API 2.0 Mode</span>
           </label>
+          <span className="text-xs text-slate-400">
+            {(useBulkApi ?? defaultBulk) ? "Bulk" : "REST"} · {useBulkApi === null ? "Studio default" : "Override"}
+          </span>
+          {useBulkApi !== null && <button type="button" onClick={() => setUseBulkApi(null)}
+            className="text-xs text-dbx-cyan">Use default</button>}
         </div>
 
         <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -1020,7 +1038,7 @@ function JobRunnerTab({ onShowToast, onRefreshOverview, onRefreshSchema }) {
               ) : (
                 jobHistory.map((run) => {
                   const isSuccess = run.status === "SUCCESS";
-                  const badgeClass = isSuccess
+                  const badgeClass = run.status === "RUNNING" ? "bg-blue-500/20 text-blue-300" : isSuccess
                     ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
                     : "bg-red-500/20 text-red-300 border-red-500/30";
                   const started = run.started_at ? run.started_at.split(".")[0].replace("T", " ") : "--";
@@ -1071,6 +1089,7 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
   const editorRef = useRef(null);
   const cmInstanceRef = useRef(null);
 
+  const executeRef = useRef(null);
   // Initialize CodeMirror instance
   useEffect(() => {
     if (editorRef.current && !cmInstanceRef.current) {
@@ -1081,8 +1100,8 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
         indentWithTabs: true,
         smartIndent: true,
         extraKeys: {
-          "Ctrl-Enter": () => handleExecute(),
-          "Cmd-Enter": () => handleExecute()
+          "Ctrl-Enter": () => executeRef.current(),
+          "Cmd-Enter": () => executeRef.current()
         }
       });
       cmInstanceRef.current.on("change", (cm) => {
@@ -1113,6 +1132,7 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
         body: JSON.stringify({ query: sqlToRun, limit: rowLimit })
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Query failed");
       setQueryResults(data);
       setCurrentPage(1); // reset to page 1 on new query
       if (data.success) {
@@ -1126,6 +1146,8 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
       setIsExecuting(false);
     }
   };
+
+  executeRef.current = handleExecute;
 
   const applyTemplate = (sql) => {
     if (cmInstanceRef.current) {
@@ -1223,7 +1245,7 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
   const templates = {
     accounts: `SELECT id, name, industry, type, annual_revenue, billing_city, billing_country \nFROM sf_accounts \nORDER BY annual_revenue DESC NULLS LAST \nLIMIT 25;`,
     audit: `SELECT id, object_type, record_id, field_name, old_value, new_value, changed_at, synced_at \nFROM sf_field_history \nORDER BY id DESC \nLIMIT 50;`,
-    stages: `SELECT stage_name, count(*) as opportunity_count, sum(amount) as total_pipeline_value, round(avg(probability)::numeric, 1) as avg_probability \nFROM sf_opportunities \nGROUP BY stage_name \nORDER BY total_pipeline_value DESC;`,
+    stages: `SELECT stage_name, count(*) as opportunity_count, sum(amount) as total_pipeline_value, round(CAST(avg(probability) AS NUMERIC), 1) as avg_probability \nFROM sf_opportunities \nGROUP BY stage_name \nORDER BY total_pipeline_value DESC;`,
     contacts_join: `SELECT c.first_name, c.last_name, c.title, c.email, a.name as account_name, a.industry \nFROM sf_contacts c \nLEFT JOIN sf_accounts a ON c.account_id = a.id \nLIMIT 50;`,
     history_runs: `SELECT id, status, started_at, duration_seconds, accounts_synced, contacts_synced, opportunities_synced, history_changes_logged \nFROM sf_sync_history \nORDER BY id DESC \nLIMIT 20;`,
     all_tables: `SELECT 'sf_accounts' as table_name, count(*) as total_rows FROM sf_accounts\nUNION ALL\nSELECT 'sf_contacts', count(*) FROM sf_contacts\nUNION ALL\nSELECT 'sf_opportunities', count(*) FROM sf_opportunities\nUNION ALL\nSELECT 'sf_field_history', count(*) FROM sf_field_history\nUNION ALL\nSELECT 'sf_sync_history', count(*) FROM sf_sync_history;`
@@ -1246,7 +1268,7 @@ function SqlStudioTab({ schema, onRefreshSchema, onShowToast, onOpenJsonModal })
           className="bg-dbx-panel border border-dbx-border rounded-lg px-3 py-1.5 text-xs text-slate-200 outline-none hover:border-slate-500 transition"
         >
           <option value="">-- Preset SQL Templates --</option>
-          <option value="accounts">Top 10 Accounts by Annual Revenue</option>
+          <option value="accounts">Top 25 Accounts by Annual Revenue</option>
           <option value="audit">Recent Field History Diffs (Audit Trail)</option>
           <option value="stages">Opportunities Grouped by Stage & Total Amount</option>
           <option value="contacts_join">Contacts Joined with Accounts</option>
@@ -1555,6 +1577,7 @@ function AuditTab({ onShowToast }) {
         })
       });
       const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.detail || data.error || "Query failed");
       setAuditRows(data.rows || []);
     } catch (err) {
       onShowToast(`Failed to load audit logs: ${err.message}`, "error");
@@ -1656,8 +1679,9 @@ function MockTab({ onShowToast, onRefreshOverview }) {
   const handleMutate = async () => {
     setMutating(true);
     try {
-      const res = await fetch("/api/mock/mutate", { method: "POST" });
+      const res = await fetch("/api/mock/mutate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Mock service failed");
       setMutateResult(data);
       onShowToast("Mock record updated. Run pipeline to test change capture!", "success");
     } catch (err) {
@@ -1670,8 +1694,9 @@ function MockTab({ onShowToast, onRefreshOverview }) {
   const handleReseed = async () => {
     setReseeding(true);
     try {
-      const res = await fetch("/api/mock/seed", { method: "POST" });
+      const res = await fetch("/api/mock/seed", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Mock service failed");
       setReseedResult(data);
       onShowToast("Fresh mock dataset generated!", "success");
       onRefreshOverview();
@@ -1726,7 +1751,7 @@ function MockTab({ onShowToast, onRefreshOverview }) {
               <h2 className="text-base font-bold text-white">Reseed Mock CRM Dataset</h2>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Regenerates fresh dummy Accounts, Contacts, and Opportunities in <code className="text-cyan-300 font-mono">salesforce_mock_data.json</code> using <code className="text-cyan-300 font-mono">seed_data.py</code>.
+              Regenerate demo records, then sync to update matching IDs. Records missing from the new dataset stay in the database. Use a fresh demo database for an exact reset.
             </p>
           </div>
 
@@ -1813,9 +1838,11 @@ function App() {
     try {
       const res = await fetch("/api/overview");
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Studio unavailable");
       setOverview(data);
     } catch (err) {
-      console.error("Error fetching overview:", err);
+      setOverview(null);
+      showToast(err.message, "error");
     }
   }, []);
 
@@ -1874,7 +1901,7 @@ function App() {
             <ConnectionTab onShowToast={showToast} onRefreshOverview={fetchOverview} />
           )}
           {activeTab === "jobs" && (
-            <JobRunnerTab
+            <JobRunnerTab defaultBulk={overview?.salesforce?.use_bulk_api ?? false}
               onShowToast={showToast}
               onRefreshOverview={fetchOverview}
               onRefreshSchema={fetchSchema}

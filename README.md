@@ -1,15 +1,26 @@
 # Salesforce CRM to PostgreSQL Data Pipeline (v2.0)
 
-A production-ready, modular Python ETL pipeline designed to extract CRM business data (Accounts, Contacts, Opportunities) from Salesforce via RESTful APIs and store them idempotently in a local PostgreSQL database.
+A Python ETL pipeline designed to extract CRM business data (Accounts, Contacts, Opportunities) from Salesforce via RESTful APIs and store them idempotently in a local PostgreSQL database.
 
 Documents, files, and binary attachments are strictly excluded to keep the pipeline fast, lightweight, and focused purely on structured relational CRM data.
 
 ---
 
+## Before starting or upgrading
+
+1. Use Python 3.11+ and install the updated requirements. For a new checkout, copy `.env.example` to `.env`. Keep existing credentials when upgrading.
+2. Set a strong unique `STUDIO_ADMIN_PASSWORD`. Sign in as `admin`. Optionally set a different `STUDIO_VIEWER_PASSWORD` for `viewer`. An empty password disables that account. Only admins can edit or test connections, start jobs, or modify demo data. Viewers can read **all CRM data**, including raw payloads and history, when SQL is enabled.
+3. Choose a dedicated database per Salesforce org. Keep demo and live data separate. For local development choose `DATABASE_URL=sqlite:///./demo.db` explicitly or configure PostgreSQL. Both `postgresql://` and `postgresql+psycopg2://` use psycopg2. Connection failure stops a run. The scheduler reconnects on the next interval. Review any old local SQLite file for data before switching destinations. There is no automatic migration.
+4. For PostgreSQL SQL Studio, run `psql -v ON_ERROR_STOP=1 -f studio_reader.sql` against the CRM database as the pipeline owner with role creation privileges. For a fresh Compose volume this happens automatically. For an existing Compose volume with default credentials run `docker compose exec -T postgres psql -U postgres -d salesforce_crm -v ON_ERROR_STOP=1 < studio_reader.sql`. Keep `sf_studio_reader` dedicated to this purpose. The script grants access to existing CRM tables, and schema creation grants access to new ones.
+
+Studio and the demo services bind to localhost by default. HTTP Basic requires TLS if accessed over a network. Keep the unauthenticated mock service private. Use a trusted TLS proxy and restrict access before sharing Studio. The workbench accepts one supported SELECT or UNION on CRM tables, caps output at 1,000 rows and applies a five-second execution budget. PostgreSQL uses a transaction-local reader role in a read-only transaction. Set `STUDIO_SQL_ENABLED=false` to disable both SQL and the audit viewer.
+
+Connection changes affect everyone using the current Studio process until restart. Use one Studio worker. Server environment settings control scheduled runs, login endpoints and JWT keys. Test a live Salesforce connection before applying changes. Saving a database change checks connectivity and initializes its CRM tables. A blank password preserves the stored value when the host, port and user stay the same. A replacement PostgreSQL URL is write-only. Set the database URL on the server to select SQLite.
+
 ## What's New in v2.0
 
 - ⚡ **Pipeline Studio Web UI (`run_ui.sh` / `web_server.py`)**: Databricks-inspired modern dark web workspace to manage connections, trigger integration runs with real-time logs, and explore CRM data using an interactive SQL query workbench.
-- 📦 **Salesforce Bulk API 2.0 Support**: Asynchronous query processing streaming RFC 4180 CSV records for high-volume enterprise datasets, avoiding REST pagination timeouts and saving API quota.
+- 📦 **Salesforce Bulk API 2.0 Support**: Asynchronous queries with paginated CSV results and bounded writes.
 - 📜 **Change History & Audit Trail (`sf_field_history`)**: Automatically detects field-level diffs on each sync run and logs old vs. new values with timestamps.
 - ⏱️ **Pipeline Execution History (`sf_sync_history`)**: Records each pipeline execution's duration, status, records synced, and history changes.
 - 🔐 **OAuth 2.0 JWT Bearer Token Flow (RFC 7523)**: Enterprise-grade certificate-based authentication for headless server-to-server integration without password expiration issues.
@@ -134,7 +145,7 @@ Pipeline Studio provides a sleek, dark-themed graphical interface to inspect, te
 ./run_ui.sh
 ```
 
-Then open your browser to **[http://localhost:8000](http://localhost:8000)** (or view Swagger API docs at **[http://localhost:8000/docs](http://localhost:8000/docs)**).
+Open [Studio](http://127.0.0.1:8000) and sign in with the configured account.
 
 ---
 
@@ -143,7 +154,7 @@ Then open your browser to **[http://localhost:8000](http://localhost:8000)** (or
 Run the entire stack in isolated containers with persistent PostgreSQL storage:
 
 ```bash
-# Build and launch PostgreSQL, Mock Salesforce API, and Scheduler
+# Launch the database, mock service, scheduler and Studio
 docker compose up --build
 ```
 
@@ -164,8 +175,8 @@ docker compose exec postgres psql -U postgres -d salesforce_crm -c "SELECT * FRO
 
 ### 1. Set Up Virtual Environment & Dependencies
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
@@ -190,21 +201,22 @@ python scheduler.py
 
 ### 5. Run Automated Tests
 ```bash
-python test_pipeline.py
+python -m unittest discover -v
 ```
+
+Tests start temporary mock services on loopback and default to disposable SQLite files. Set `TEST_DATABASE_URL` to an **empty disposable PostgreSQL database** after running `studio_reader.sql` there to exercise PostgreSQL. Tests write synthetic data and leave it in that database. CI checks both backends and queries PostgreSQL independently.
 
 ---
 
-## 📦 Salesforce Bulk API 2.0 (High Volume Extraction)
+## Extraction, recovery and history
 
-For enterprise Salesforce orgs containing large datasets (>10,000 to millions of records), the pipeline provides native support for **Salesforce Bulk API 2.0**:
+REST yields records one response page at a time. Bulk requests CSV pages with `maxRecords=BATCH_SIZE`. Both paths transform and write batches of 1–1,000 records (default 200). Each transaction compares current rows, skips older versions, writes accepted records and field differences, and checkpoints committed counts in `sf_sync_history`. A hard process stop can leave a RUNNING history row with the last committed counts. Check the worker before retrying.
 
-- **Asynchronous Execution**: Submits an asynchronous query job to `/services/data/v59.0/jobs/query` that Salesforce processes in parallel.
-- **CSV Result Streaming**: Streams RFC 4180 compliant CSV batches directly into the transformation and upsert engine.
-- **Quota Efficiency**: Consumes only 1 Bulk API query credit per job rather than hundreds of REST API pagination requests.
-- **Zero Configuration Fallback**: If using the local mock server (`USE_MOCK_SALESFORCE=true`), Bulk API 2.0 endpoints are fully mocked with CSV streaming.
+Retries rescan the selected objects. Counts track progress. No Salesforce cursor is persisted. Replaying unchanged data adds no audit entries. Money is compared at column precision, empty optional fields become null, and literal text such as "null" stays text. The pipeline upserts by Salesforce ID. Missing records, including deleted or merged-away IDs, stay in the destination. Use a fresh demo database when regenerating fixtures or upgrading from 19-character mock IDs.
 
-### How to Enable:
+Compose reads `USE_BULK_API` and `BATCH_SIZE` for both the scheduler and Studio. Job Runner shows the effective mode and lets you override it for a run. Studio forwards demo changes to the mock API, which owns the fixture. Recreating that container restores the checked-in demo data.
+
+### How to Enable
 
 1. **In the UI Studio**: Check the **"Bulk API 2.0"** checkbox in the Job Runner toolbar, or set **Extraction Engine** to `Bulk API 2.0` in the Connection Manager.
 2. **In `.env`**: Set `USE_BULK_API=true`.
@@ -250,7 +262,7 @@ SALESFORCE_SECURITY_TOKEN=your_security_token
 ```
 
 ### Method 2: OAuth 2.0 JWT Bearer Flow (Enterprise / Headless)
-This method signs requests with an RSA certificate. It never expires and does not require security tokens or passwords.
+This method signs short-lived assertions with a private key. Renew the certificate before it expires. The generator writes to `~/.config/salesforce-pipeline` by default. Keep the private key outside the repository and image.
 
 1. Generate RSA keypair:
    ```bash
@@ -267,10 +279,22 @@ This method signs requests with an RSA certificate. It never expires and does no
    SALESFORCE_LOGIN_URL=https://login.salesforce.com
    SALESFORCE_CLIENT_ID=your_connected_app_consumer_key
    SALESFORCE_USERNAME=your_username@developer.org
-   SALESFORCE_JWT_KEY_FILE=server.key
+   SALESFORCE_JWT_KEY_FILE=${HOME}/.config/salesforce-pipeline/server.key
    ```
 
 ---
+
+For Compose, set `SALESFORCE_JWT_KEY_FILE=/run/secrets/salesforce.key` and add a local `docker-compose.override.yml` to mount the key read-only in both services.
+
+```yaml
+services:
+  pipeline:
+    volumes:
+      - ${HOME}/.config/salesforce-pipeline/server.key:/run/secrets/salesforce.key:ro
+  studio-ui:
+    volumes:
+      - ${HOME}/.config/salesforce-pipeline/server.key:/run/secrets/salesforce.key:ro
+```
 
 ## Connecting to a Real Salesforce Developer Account
 
