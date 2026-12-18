@@ -43,14 +43,16 @@ def run_scheduler():
     logger.info(f"Sync Interval: Every {interval_minutes} minute(s) ({interval_seconds}s)")
     logger.info("==================================================")
 
-    pipeline = SalesforceETLPipeline()
-
     while running:
         logger.info(f"Triggering scheduled sync at {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}...")
         try:
-            pipeline.run()
+            pipeline = SalesforceETLPipeline()
+            try:
+                pipeline.run()
+            finally:
+                pipeline.db_manager.engine.dispose()
         except Exception as e:
-            logger.error(f"Scheduled sync encountered an error: {e}", exc_info=True)
+            logger.error("Scheduled sync failed (%s). Next interval will retry.", type(e).__name__)
 
         logger.info(f"Next sync scheduled in {interval_minutes} minute(s). Sleeping...")
 

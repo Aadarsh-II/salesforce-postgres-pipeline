@@ -7,7 +7,6 @@ Can directly populate the local mock database or post to any Salesforce REST API
 import json
 import random
 import os
-import sys
 from datetime import datetime, timedelta, timezone
 
 SAMPLE_ACCOUNTS = [
@@ -118,6 +117,11 @@ OPP_STAGES = [
     ("Closed Won", 1.0)
 ]
 
+def mock_id(object_name, number):
+    prefixes = {"Account": "001", "Contact": "003", "Opportunity": "006", "Lead": "00Q"}
+    return f"{prefixes.get(object_name, '999')}{number:012d}AAA"
+
+
 def generate_crm_data(count=8):
     now = datetime.now(timezone.utc)
     accounts = []
@@ -125,7 +129,7 @@ def generate_crm_data(count=8):
     opportunities = []
 
     for i, base_acc in enumerate(SAMPLE_ACCOUNTS[:count]):
-        acc_id = f"0015j00000{i+1:03d}000AAA"
+        acc_id = mock_id("Account", i+1)
         created_dt = (now - timedelta(days=random.randint(30, 365))).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
         modified_dt = (now - timedelta(days=random.randint(0, 20))).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
 
@@ -156,7 +160,7 @@ def generate_crm_data(count=8):
         num_contacts = random.randint(1, 2)
         for c_idx in range(num_contacts):
             ct = random.choice(CONTACT_TEMPLATES)
-            c_id = f"0035j00000{len(contacts)+1:03d}000AAA"
+            c_id = mock_id("Contact", len(contacts)+1)
             contacts.append({
                 "attributes": {
                     "type": "Contact",
@@ -179,7 +183,7 @@ def generate_crm_data(count=8):
             stage_name, prob = random.choice(OPP_STAGES)
             amount = round(random.uniform(25000, 500000), 2)
             close_dt = (now + timedelta(days=random.randint(-15, 60))).strftime("%Y-%m-%d")
-            opp_id = f"0065j00000{len(opportunities)+1:03d}000AAA"
+            opp_id = mock_id("Opportunity", len(opportunities)+1)
             opportunities.append({
                 "attributes": {
                     "type": "Opportunity",

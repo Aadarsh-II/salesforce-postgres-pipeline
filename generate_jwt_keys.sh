@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -e
 
-KEY_FILE="server.key"
-CERT_FILE="server.crt"
+umask 077
+KEY_DIR="${SALESFORCE_KEY_DIR:-$HOME/.config/salesforce-pipeline}"
+mkdir -p "$KEY_DIR"
+KEY_FILE="$KEY_DIR/server.key"
+CERT_FILE="$KEY_DIR/server.crt"
 
 echo "=== Generating RSA Keypair for Salesforce JWT Bearer Flow ==="
 
-if [ -f "$KEY_FILE" ]; then
-    echo "Warning: $KEY_FILE already exists. Keeping existing key to prevent overwriting."
+if [ -e "$KEY_FILE" ] || [ -e "$CERT_FILE" ]; then
+    echo "Existing key or certificate in $KEY_DIR. Keeping both files unchanged."
     exit 0
 fi
 

@@ -52,6 +52,8 @@ class SalesforceClient:
         self.password = password
         self.security_token = security_token or ""
         self.auth_method = auth_method.lower()
+        if self.auth_method not in ("jwt", "password"):
+            raise ValueError("AUTH_METHOD must be jwt or password")
         self.jwt_key_file = jwt_key_file
         self.jwt_key_pem = jwt_key_pem
         self.api_version = api_version
@@ -93,7 +95,10 @@ class SalesforceClient:
         else:
             auth_url = f"{self.login_url}/services/oauth2/token"
 
-        if self.auth_method == "jwt" and not self.use_mock:
+        if self.use_mock:
+            # Never send live credentials to the development service.
+            payload = {"grant_type": "password", "client_id": "mock"}
+        elif self.auth_method == "jwt":
             logger.info("Authenticating using OAuth 2.0 JWT Bearer Flow...")
             assertion = self._generate_jwt_assertion()
             payload = {
@@ -112,7 +117,8 @@ class SalesforceClient:
 
         logger.info(f"Connecting to {auth_url}...")
         try:
-            resp = self.session.post(auth_url, data=payload, timeout=15)
+            resp = self.session.post(auth_url, data=payload, headers={"Authorization": None},
+                                     timeout=15, allow_redirects=False)
         except requests.RequestException as e:
             raise SalesforceAPIError(f"Connection failed while authenticating to {auth_url}: {e}")
 
@@ -125,14 +131,23 @@ class SalesforceClient:
 
         data = resp.json()
         self.access_token = data.get("access_token")
+        if not self.access_token:
+            raise SalesforceAPIError("Authentication returned no access token")
         if not self.use_mock or not self.instance_url:
-            self.instance_url = data.get("instance_url", self.instance_url)
+            self.instance_url = data.get("instance_url")
+            if not self.instance_url or (not self.use_mock and not self.instance_url.startswith("https://")):
+                raise SalesforceAPIError("Authentication returned no valid Salesforce endpoint")
 
         self.session.headers.update({
             "Authorization": f"Bearer {self.access_token}",
-            "Content-Type": "application/json; charset=utf-8"
         })
         logger.info(f"Authenticated successfully. Instance URL: {self.instance_url}")
+
+    def account_count(self):
+        url = f"{self.instance_url}/services/data/{self.api_version}/query"
+        response = self.session.get(url, params={"q": "SELECT COUNT() FROM Account"}, timeout=30)
+        response.raise_for_status()
+        return response.json()["totalSize"]
 
     def query(self, soql: str) -> Generator[Dict[str, Any], None, None]:
         """
@@ -241,7 +256,7 @@ class SalesforceClient:
 
         return resp.json()
 
-    def get_bulk_job_results(self, job_id: str, max_records: int = 50000) -> List[Dict[str, Any]]:
+    def iter_bulk_results(self, job_id: str, max_records: int) -> Generator[Dict[str, Any], None, None]:
         """
         Downloads and parses the CSV result stream for a completed Bulk API 2.0 job.
         Handles multi-page pagination using the Sforce-Locator header.
@@ -251,7 +266,7 @@ class SalesforceClient:
 
         base_url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}/results"
         locator = None
-        records: List[Dict[str, Any]] = []
+
 
         while True:
             params = {"maxRecords": max_records}
@@ -280,19 +295,19 @@ class SalesforceClient:
                     if k is None:
                         continue
                     # Normalize empty string and null representations to Python None
-                    if v == "" or v == "null" or v == "#N/A":
+                    if v == "":
                         cleaned_row[k] = None
                     else:
                         cleaned_row[k] = v
-                records.append(cleaned_row)
+                yield cleaned_row
 
             # Check for next page locator
             locator = resp.headers.get("Sforce-Locator")
             if not locator or locator == "null":
                 break
 
-        logger.info(f"Downloaded and parsed {len(records)} records from Bulk API 2.0 Job #{job_id}.")
-        return records
+    def get_bulk_job_results(self, job_id: str, max_records: int = 50000):
+        return list(self.iter_bulk_results(job_id, max_records))
 
     def delete_bulk_job(self, job_id: str) -> None:
         """Deletes/aborts a Bulk API 2.0 job to free Salesforce server resources."""
@@ -305,12 +320,13 @@ class SalesforceClient:
         except Exception as e:
             logger.debug(f"Could not delete Bulk API job {job_id}: {e}")
 
-    def bulk_query_all(
+    def iter_bulk_query(
         self,
         soql: str,
         poll_interval: float = 1.0,
-        timeout: int = 300
-    ) -> List[Dict[str, Any]]:
+        timeout: int = 300,
+        page_size: int = 1000,
+    ) -> Generator[Dict[str, Any], None, None]:
         """
         High-level orchestrator for Salesforce Bulk API 2.0:
         1. Submits query job
@@ -338,6 +354,9 @@ class SalesforceClient:
 
                 time.sleep(poll_interval)
 
-            return self.get_bulk_job_results(job_id)
+            yield from self.iter_bulk_results(job_id, page_size)
         finally:
             self.delete_bulk_job(job_id)
+
+    def bulk_query_all(self, soql: str, poll_interval: float = 1.0, timeout: int = 300):
+        return list(self.iter_bulk_query(soql, poll_interval, timeout))

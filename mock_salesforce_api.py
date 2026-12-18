@@ -7,6 +7,7 @@ Simulates standard Salesforce REST endpoints for local testing:
 - GET /services/data/v{version}/sobjects/{SObjectName}/{Id}
 """
 
+from seed_data import generate_crm_data, mock_id
 import csv
 import io
 import json
@@ -57,6 +58,34 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
         content_length = int(self.headers.get("Content-Length", 0))
         post_body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else ""
 
+        if self.path == "/mock/seed":
+            data = generate_crm_data()
+            # Regeneration reuses IDs. Give the replacement snapshot a fresh version.
+            now = datetime.now(timezone.utc).isoformat()
+            for rows in data.values():
+                for row in rows:
+                    row["LastModifiedDate"] = now
+            save_data(data)
+            self._send_json(200, {"success": True, "message": "Mock data regenerated.",
+                                  "accounts_count": len(data["Account"]), "contacts_count": len(data["Contact"]),
+                                  "opportunities_count": len(data["Opportunity"])})
+            return
+        if self.path == "/mock/mutate":
+            data = load_data()
+            if not data["Account"]:
+                self._send_json(400, {"error": "Seed data first"})
+                return
+            account = data["Account"][0]
+            old = account.get("AnnualRevenue") or 0
+            new = round(old * 1.15 + 500000, 2)
+            account["AnnualRevenue"] = new
+            account["LastModifiedDate"] = datetime.now(timezone.utc).isoformat()
+            save_data(data)
+            self._send_json(200, {"success": True, "message": "Mock revenue changed. Run a sync to see the audit.",
+                                  "old_value": old, "new_value": new, "record_name": account["Name"],
+                                  "record_id": account["Id"], "field": "AnnualRevenue"})
+            return
+
         # 1. OAuth2 Token endpoint (Password and JWT Bearer flow)
         if self.path.startswith("/services/oauth2/token"):
             auth_response = {
@@ -85,7 +114,10 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
                 crm_data[obj_name] = []
 
             # Generate Salesforce-like 18-char ID
-            new_id = body_data.get("Id") or f"00{len(crm_data[obj_name])+1:03d}00000{abs(hash(body_data.get('Name', '')))%100000000:08d}AAA"
+            new_id = body_data.pop("Id", None) or mock_id(obj_name, len(crm_data[obj_name])+1)
+            if not isinstance(new_id, str) or len(new_id) != 18 or any(r["Id"] == new_id for r in crm_data[obj_name]):
+                self._send_json(400, {"error": "Expected a unique 18-character ID"})
+                return
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+0000")
 
             record = {
@@ -225,6 +257,11 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             if not fields and records:
                 fields = [k for k in records[0].keys() if k != "attributes"]
 
+            params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            start = int(params.get("locator", ["0"])[0])
+            end = start + int(params.get("maxRecords", ["50000"])[0])
+            locator = str(end) if end < len(records) else "null"
+            records = records[start:end]
             # Generate standard RFC 4180 CSV
             output = io.StringIO()
             writer = csv.writer(output, lineterminator="\n")
@@ -237,7 +274,7 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Length", str(len(csv_data)))
-            self.send_header("Sforce-Locator", "null")
+            self.send_header("Sforce-Locator", locator)
             self.end_headers()
             self.wfile.write(csv_data)
             return
@@ -276,7 +313,7 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
 
         self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])
 
-HOST = os.environ.get("MOCK_HOST", "0.0.0.0")
+HOST = os.environ.get("MOCK_HOST", "127.0.0.1")
 
 def run_server(port=PORT, host=HOST):
     server_address = (host, port)
