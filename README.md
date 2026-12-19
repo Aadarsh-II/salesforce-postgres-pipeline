@@ -138,6 +138,18 @@ Pipeline Studio provides a sleek, dark-themed graphical interface to inspect, te
 5. **Change Audit Trail**: Dedicated diff viewer inspecting `sf_field_history` (old value vs. new value).
 6. **Mock Playground**: One-click record mutator to test real-time delta sync and change history tracking live.
 
+### Compare Salesforce records before a report
+
+Sign in as an admin and open **Overview → Salesforce comparison**. Choose **Opportunities**, **Accounts** or **Contacts**, then select **Compare** for that object. Switching objects clears the previous result. Each comparison reads only the selected records visible to the integration user over REST, even when the sync uses Bulk. This consumes Salesforce API quota. Studio compares IDs, mapped business fields and source timestamps without starting a sync or editing either system.
+
+- **Missing in database** means an ID was visible in Salesforce only. **Not visible in Salesforce** can reflect permissions, a merge or a deletion. Investigate before removing anything.
+- **Salesforce newer** and **Database newer** compare last-modified times. **Values differ** covers other mismatches, including missing database timestamps. Expand a category for up to three IDs and the names of differing fields.
+- A match applies only to the observations during the displayed interval. Pagination can span live edits. The check excludes raw payloads and local sync timestamps. It cannot prove organization-wide coverage, historical accuracy or future freshness.
+
+Each comparison supports up to 10,000 rows per side. Studio discards results if any page is incomplete, a tracked sync overlaps, connections change or a read returns after the 60-second deadline. PostgreSQL also limits each statement to 10 seconds. An unfinished RUNNING history entry blocks comparison. Check the worker before investigating a stuck run. A failed check clears the previous result.
+
+After Overview has established a connection, POST an empty JSON object to `/api/reconcile/{object_key}` with `accounts`, `contacts` or `opportunities` as the key. Studio sends the connection ID from Overview in `X-Studio-Connection` to reject stale requests after settings change. Refresh Overview if Studio has restarted.
+
 ### Launching the Studio UI:
 
 ```bash
@@ -204,7 +216,7 @@ python scheduler.py
 python -m unittest discover -v
 ```
 
-Tests start temporary mock services on loopback and default to disposable SQLite files. Set `TEST_DATABASE_URL` to an **empty disposable PostgreSQL database** after running `studio_reader.sql` there to exercise PostgreSQL. Tests write synthetic data and leave it in that database. CI checks both backends and queries PostgreSQL independently.
+Tests start temporary mock services on loopback and default to disposable SQLite files. Set `TEST_DATABASE_URL` to an **empty disposable PostgreSQL database** after running `studio_reader.sql` there to exercise PostgreSQL. The pipeline tests leave synthetic data in that database. The reconciliation tests require permission to create and drop their own isolated schemas. CI runs mismatch checks on both backends and locks an isolated PostgreSQL table to verify that a timed-out check returns no report and a retry works after the lock is released.
 
 ---
 

@@ -154,6 +154,11 @@ class SalesforceClient:
         Executes a SOQL query using REST API.
         Automatically manages pagination using `nextRecordsUrl` and yields each record.
         """
+        for page in self.query_pages(soql):
+            yield from page.get("records", [])
+
+    def query_pages(self, soql: str) -> Generator[Dict[str, Any], None, None]:
+        """Expose the REST envelope for consumers that must verify completeness."""
         if not self.access_token:
             self.authenticate()
 
@@ -180,9 +185,7 @@ class SalesforceClient:
                 )
 
             data = resp.json()
-            records = data.get("records", [])
-            for rec in records:
-                yield rec
+            yield data
 
             next_url = data.get("nextRecordsUrl")
             if next_url and not data.get("done", True):
