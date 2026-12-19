@@ -181,9 +181,7 @@ const comparisonFindings = {
   different: ["Values differ", "Inspect the field mapping and timestamps before resyncing."]
 };
 
-function SalesforceComparison({ isMock, connectionId }) {
-  const [objectKey, setObjectKey] = useState("opportunities");
-  const [pending, setPending] = useState(false);
+function SalesforceComparison({ isMock, connectionId, objectKey, setObjectKey, pending, setPending }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
 
@@ -283,6 +281,10 @@ function SalesforceComparison({ isMock, connectionId }) {
 }
 
 function OverviewTab({ overview, onRefresh, onOpenSql }) {
+  // A sync or connection change remounts the panel to clear stale reports and errors.
+  // Keep the selection and in-flight request state across those refreshes.
+  const [comparisonObject, setComparisonObject] = useState("opportunities");
+  const [comparisonPending, setComparisonPending] = useState(false);
   const counts = overview?.counts || {};
   const lastSync = overview?.last_sync;
   const isMock = overview?.salesforce?.use_mock ?? true;
@@ -390,6 +392,10 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
           key={JSON.stringify([overview.connection_id, lastSync?.id, lastSync?.status])}
           connectionId={overview.connection_id}
           isMock={isMock}
+          objectKey={comparisonObject}
+          setObjectKey={setComparisonObject}
+          pending={comparisonPending}
+          setPending={setComparisonPending}
         />
       )}
 
