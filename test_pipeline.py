@@ -25,6 +25,7 @@ import requests
 import mock_salesforce_api as mock_api
 from db import sf_accounts, sf_field_history, sf_sync_history
 from pipeline import SalesforceETLPipeline, transform_account
+from reconciliation import compare_object
 from salesforce_client import SalesforceClient
 from seed_data import seed_mock_file
 from webhook import WebhookNotifier
@@ -121,6 +122,19 @@ class TestSalesforcePipelineV2(unittest.TestCase):
         self.assertEqual(acc_count1, acc_count2)
         self.assertEqual(con_count1, con_count2)
         self.assertEqual(opp_count1, opp_count2)
+
+        # Reconcile the Bulk-loaded destination with a separate REST read.
+        client = SalesforceClient(instance_url=self.source, use_mock=True)
+        with client.session:
+            for key, total in (
+                ("accounts", acc_count2),
+                ("contacts", con_count2),
+                ("opportunities", opp_count2),
+            ):
+                with self.subTest(object_key=key):
+                    report = compare_object(client, db_manager, key)
+                    self.assertEqual(report["counts"]["matched"], total)
+                    self.assertEqual(report["samples"], {})
 
     def test_04_field_history_change_tracking(self):
         # 1. Modify an account in the mock data source

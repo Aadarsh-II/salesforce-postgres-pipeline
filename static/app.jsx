@@ -167,6 +167,121 @@ function Sidebar({ activeTab, onTabChange, overview }) {
 // ----------------------------------------------------------------------
 // Tab 1: Overview Component
 // ----------------------------------------------------------------------
+const comparisonObjects = {
+  opportunities: "Opportunities",
+  accounts: "Accounts",
+  contacts: "Contacts"
+};
+
+const comparisonFindings = {
+  missing: ["Missing in database", "Check the ID in Salesforce and sync this object."],
+  not_visible: ["Not visible in Salesforce", "Check the integration user’s access, merges and deletions before acting."],
+  source_newer: ["Salesforce newer", "Sync this object and compare again."],
+  database_newer: ["Database newer", "Confirm both connections point to the same organization."],
+  different: ["Values differ", "Inspect the field mapping and timestamps before resyncing."]
+};
+
+function SalesforceComparison({ isMock, connectionId }) {
+  const [objectKey, setObjectKey] = useState("opportunities");
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+
+  const selectObject = key => {
+    if (key === objectKey) return;
+    setObjectKey(key);
+    setResult(null);
+    setError("");
+  };
+
+  const compare = async () => {
+    setPending(true);
+    setResult(null);
+    setError("");
+    try {
+      const response = await fetch("/api/reconcile/" + objectKey, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Studio-Connection": connectionId },
+        body: "{}"
+      });
+      const report = await response.json();
+      if (!response.ok) throw new Error(report.detail || "Refresh Overview and retry.");
+      if (report.connection_id !== connectionId || report.object !== objectKey) {
+        throw new Error("The source changed. Refresh Overview and retry.");
+      }
+      setResult(report);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const issues = Object.keys(comparisonFindings).filter(kind => result?.counts[kind] > 0);
+  const empty = result && !result.source_rows && !result.database_rows;
+  return (
+    <section aria-label="Salesforce comparison" className="bg-dbx-panel border border-dbx-border rounded-xl overflow-hidden">
+      <div className="p-5 flex items-center gap-4 flex-wrap justify-between">
+        <div>
+          <div className="flex gap-2 items-center flex-wrap">
+            <h2 className="text-sm font-semibold text-white">Salesforce comparison</h2>
+            <span className="text-[11px] font-medium rounded bg-dbx-card px-2 py-1 text-cyan-300">
+              {isMock ? "Mock Salesforce" : "Live Salesforce"} · REST
+            </span>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">Compare visible IDs and mapped fields with the database. Read only · up to 10,000 rows per side.</p>
+        </div>
+        <div className="flex items-center flex-wrap gap-3">
+          <div className="flex gap-1 p-1 rounded-lg bg-dbx-base" role="group" aria-label="Object to compare">
+            {Object.entries(comparisonObjects).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={key === objectKey}
+                disabled={pending} onClick={() => selectObject(key)}
+                className={"rounded-md py-1.5 px-2.5 text-xs font-medium " + (key === objectKey
+                  ? "bg-dbx-card text-cyan-300" : "text-slate-400 hover:text-white")}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <button type="button" disabled={pending} onClick={compare}
+            className="rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 px-4 py-2 text-xs font-semibold disabled:opacity-60">
+            {pending ? "Comparing…" : result ? "Compare again" : "Compare " + objectKey}
+          </button>
+        </div>
+      </div>
+      <div aria-live="polite">
+        {error && <div role="alert" className="px-5 pb-4 text-xs text-amber-300">Could not check. {error}</div>}
+        {result && <div className="border-t border-dbx-border px-5 py-4 bg-dbx-base/40">
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+            <strong className={issues.length ? "text-amber-300" : empty ? "text-slate-300" : "text-emerald-300"}>
+              {comparisonObjects[objectKey]} · {issues.length ? "Differences found" : empty ? "No rows to compare" : "Matched at check time"}
+            </strong>
+            <span className="text-slate-300 tabular-nums">
+              Salesforce {result.source_rows} · Database {result.database_rows} · Matched {result.counts.matched}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400 break-all">
+            {result.database} · {new Date(result.started_at).toLocaleString()} – {new Date(result.checked_at).toLocaleTimeString()} · One-time comparison
+          </p>
+          {issues.map(kind => (
+            <details key={kind} className="mt-3 border-t border-dbx-border pt-3 text-xs">
+              <summary className="cursor-pointer text-slate-200">
+                <strong className="text-amber-300 mr-2">{result.counts[kind]}</strong>
+                {comparisonFindings[kind][0]} · {comparisonFindings[kind][1]}
+              </summary>
+              <div className="mt-2 text-[11px] text-slate-400">Sample IDs and differing fields · up to 3</div>
+              {result.samples[kind].map(item => (
+                <div key={item.id} className="font-mono text-slate-300 break-words mt-1">
+                  {item.id} <span className="text-cyan-300">{item.fields.join(", ")}</span>
+                </div>
+              ))}
+            </details>
+          ))}
+        </div>}
+      </div>
+    </section>
+  );
+}
+
 function OverviewTab({ overview, onRefresh, onOpenSql }) {
   const counts = overview?.counts || {};
   const lastSync = overview?.last_sync;
@@ -269,6 +384,14 @@ function OverviewTab({ overview, onRefresh, onOpenSql }) {
           </div>
         </div>
       </div>
+
+      {overview?.role === "admin" && (
+        <SalesforceComparison
+          key={JSON.stringify([overview.connection_id, lastSync?.id, lastSync?.status])}
+          connectionId={overview.connection_id}
+          isMock={isMock}
+        />
+      )}
 
       {/* Architecture Visualizer */}
       <div className="bg-dbx-panel border border-dbx-border rounded-xl p-5">

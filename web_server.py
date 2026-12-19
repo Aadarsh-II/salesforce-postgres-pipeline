@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -24,6 +24,7 @@ from sqlalchemy.engine import make_url
 
 from db import DatabaseManager, sf_sync_history
 from pipeline import OBJECTS, SalesforceETLPipeline
+from reconciliation import CheckUnavailable, compare_object
 from settings import SalesforceConfig, database_url
 from studio_sql import TABLES, InvalidQuery, query_rows
 
@@ -66,6 +67,7 @@ async def invalid_settings(request, exc):
 class Connections:
     salesforce: SalesforceConfig
     db: DatabaseManager
+    connection_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 state_lock = threading.RLock()
@@ -185,6 +187,7 @@ def get_overview(role=Depends(authorize)):
         raise HTTPException(503, "Database unavailable") from exc
     return {
         "status": "healthy",
+        "connection_id": state.connection_id,
         "role": role,
         "sql_enabled": sql_enabled(),
         "database": db_summary(state.db),
@@ -279,6 +282,47 @@ def save_connection_settings(
         "success": True,
         "message": "Applied to this Studio process. Scheduled runs use server settings.",
     }
+
+
+comparison_lock = threading.Lock()
+
+
+@app.post("/api/reconcile/{object_key}", dependencies=[Depends(admin)])
+def reconcile_object(object_key: str, request: Request):
+    if object_key not in OBJECTS:
+        raise HTTPException(404, "Unknown Salesforce object")
+    # Only inspect an established connection. connections() may create tables.
+    with state_lock:
+        state = current
+    if state is None:
+        raise HTTPException(409, "Refresh Overview to connect to the database first.")
+    expected = request.headers.get("X-Studio-Connection")
+    if expected is not None and expected != state.connection_id:
+        raise HTTPException(409, "Connection settings changed. Refresh Overview and retry.")
+    if not comparison_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another comparison is running. Try again shortly.")
+    try:
+        with jobs_lock:
+            if any(job["status"] == "RUNNING" for job in active_jobs.values()):
+                raise HTTPException(409, "Wait for the Studio sync to finish.")
+        try:
+            client = state.salesforce.client()
+            with client.session:
+                result = compare_object(client, state.db, object_key)
+        except CheckUnavailable as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except Exception as exc:
+            logger.warning("Comparison failed for %s (%s)", object_key, type(exc).__name__)
+            raise HTTPException(502, "Check the Salesforce and database connections, then retry.") from exc
+        with state_lock:
+            if state is not current:
+                raise HTTPException(409, "Connection settings changed. Refresh Overview and retry.")
+        name = state.db.db_url.database or ""
+        if state.db.is_sqlite:
+            name = Path(name).name or "In-memory SQLite"
+        return dict(result, use_mock=state.salesforce.use_mock, database=name, connection_id=state.connection_id)
+    finally:
+        comparison_lock.release()
 
 
 jobs_lock = threading.Lock()
