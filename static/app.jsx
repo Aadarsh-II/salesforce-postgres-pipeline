@@ -866,12 +866,14 @@ function ConnectionTab({ onShowToast, onRefreshOverview }) {
 // ----------------------------------------------------------------------
 // Tab 3: Integration Job Runner Component
 // ----------------------------------------------------------------------
-function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSchema }) {
+function JobRunnerTab({ defaultMode, defaultBulk, onShowToast, onRefreshOverview, onRefreshSchema }) {
   const [syncObjects, setSyncObjects] = useState({
     accounts: true,
     contacts: true,
     opportunities: true
   });
+  const [modeOverride, setModeOverride] = useState(null);
+  const mode = modeOverride ?? defaultMode ?? "";
   const [useBulkApi, setUseBulkApi] = useState(null);
   const [runningJobId, setRunningJobId] = useState(null);
   const [jobLogs, setJobLogs] = useState([]);
@@ -960,6 +962,7 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sync_mode: modeOverride,
           sync_accounts: syncObjects.accounts,
           sync_contacts: syncObjects.contacts,
           sync_opportunities: syncObjects.opportunities,
@@ -1003,7 +1006,16 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
 
       {/* Options Bar */}
       <div className="bg-dbx-panel border border-dbx-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-6 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+          <label className="flex items-center gap-2">
+            Sync mode
+            <select className="bg-dbx-card border border-dbx-border rounded px-2 py-1.5"
+              disabled={Boolean(runningJobId)} value={mode} onChange={e => setModeOverride(e.target.value)}>
+              {!defaultMode && <option value="">Server default</option>}
+              <option value="full">Full scan</option>
+              <option value="incremental">Incremental</option>
+            </select>
+          </label>
           <span className="font-medium text-slate-400 uppercase tracking-wider text-[11px]">Sync Objects:</span>
           <label className="flex items-center gap-2 cursor-pointer hover:text-white">
             <input
@@ -1034,26 +1046,27 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
           </label>
 
           <div className="h-4 w-px bg-dbx-border hidden sm:block"></div>
-          <label className="flex items-center gap-1.5 cursor-pointer text-amber-300 hover:text-amber-200 text-xs font-semibold">
-            <input
-              type="checkbox"
-              checked={useBulkApi ?? defaultBulk}
-              onChange={(e) => setUseBulkApi(e.target.checked)}
-              className="rounded bg-dbx-card border-dbx-border text-amber-500"
-            />
-            <i data-lucide="layers" className="w-3.5 h-3.5"></i>
-            <span>Bulk API 2.0 Mode</span>
-          </label>
-          <span className="text-xs text-slate-400">
-            {(useBulkApi ?? defaultBulk) ? "Bulk" : "REST"} · {useBulkApi === null ? "Studio default" : "Override"}
-          </span>
-          {useBulkApi !== null && <button type="button" onClick={() => setUseBulkApi(null)}
-            className="text-xs text-dbx-cyan">Use default</button>}
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span>Audit Trail Delta Tracking Enabled</span>
+          {mode === "incremental" ? (
+            <span className="text-xs text-slate-400">First run uses Bulk. Later runs check updates and deletions via REST.</span>
+          ) : (
+            <>
+              <label className="flex items-center gap-1.5 cursor-pointer text-amber-300 hover:text-amber-200 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={useBulkApi ?? defaultBulk}
+                  onChange={(e) => setUseBulkApi(e.target.checked)}
+                  className="rounded bg-dbx-card border-dbx-border text-amber-500"
+                />
+                <i data-lucide="layers" className="w-3.5 h-3.5"></i>
+                <span>Bulk API 2.0 Mode</span>
+              </label>
+              <span className="text-xs text-slate-400">
+                {(useBulkApi ?? defaultBulk) ? "Bulk" : "REST"} · {useBulkApi === null ? "Studio default" : "Override"}
+              </span>
+              {useBulkApi !== null && <button type="button" onClick={() => setUseBulkApi(null)}
+                className="text-xs text-dbx-cyan">Use default</button>}
+            </>
+          )}
         </div>
       </div>
 
@@ -1149,6 +1162,8 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
               <tr>
                 <th className="py-2.5 px-4">Run ID</th>
                 <th className="py-2.5 px-4">Status</th>
+                <th className="py-2.5 px-4">Mode</th>
+                <th className="py-2.5 px-4">Salesforce usage</th>
                 <th className="py-2.5 px-4">Started At</th>
                 <th className="py-2.5 px-4">Duration</th>
                 <th className="py-2.5 px-4">Accounts</th>
@@ -1160,7 +1175,7 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
             <tbody className="divide-y divide-dbx-border/60">
               {jobHistory.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="py-6 text-center text-slate-500">
+                  <td colSpan="10" className="py-6 text-center text-slate-500">
                     No sync execution runs recorded yet.
                   </td>
                 </tr>
@@ -1178,6 +1193,14 @@ function JobRunnerTab({ defaultBulk, onShowToast, onRefreshOverview, onRefreshSc
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass}`}>
                           {run.status}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-4 capitalize">{run.sync_mode || "—"}</td>
+                      <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">
+                        {run.api_requests == null ? "—" : <>
+                          <div>{run.api_requests} requests · {run.downloaded} downloaded</div>
+                          <div className="text-slate-400">{run.changed} changed · {run.skipped} skipped · {run.deletions} deletion {run.deletions === 1 ? "event" : "events"}</div>
+                          {run.deletion_gap && <div className="text-amber-300">Deletion history gap · Review retained records</div>}
+                        </>}
                       </td>
                       <td className="py-2.5 px-4 text-slate-300 font-mono">{started}</td>
                       <td className="py-2.5 px-4 font-mono text-slate-400">
@@ -2030,7 +2053,7 @@ function App() {
             <ConnectionTab onShowToast={showToast} onRefreshOverview={fetchOverview} />
           )}
           {activeTab === "jobs" && (
-            <JobRunnerTab defaultBulk={overview?.salesforce?.use_bulk_api ?? false}
+            <JobRunnerTab defaultMode={overview?.sync_mode} defaultBulk={overview?.salesforce?.use_bulk_api ?? false}
               onShowToast={showToast}
               onRefreshOverview={fetchOverview}
               onRefreshSchema={fetchSchema}
