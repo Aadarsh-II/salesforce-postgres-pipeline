@@ -13,7 +13,7 @@ import io
 import json
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 
@@ -99,6 +99,16 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             self._send_json(200, auth_response)
             return
 
+        collection = re.fullmatch(r"/services/data/[^/]+/composite/sobjects/(Account|Contact|Opportunity)", self.path)
+        if collection:
+            body = json.loads(post_body)
+            rows = {r["Id"]: r for r in load_data()[collection[1]]}
+            self._send_json(200, [
+                {field: rows[k].get(field) for field in body["fields"]} if k in rows else None
+                for k in body["ids"]
+            ])
+            return
+
         # 2. SObject create endpoint: POST /services/data/vXX.X/sobjects/{Object}
         sobject_match = re.match(r"^/services/data/v[\d\.]+/sobjects/([A-Za-z0-9_]+)$", self.path)
         if sobject_match:
@@ -180,6 +190,25 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
         # 1. Health check
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "service": "Mock Salesforce REST API"})
+            return
+
+        url = urllib.parse.urlparse(self.path)
+        feed = re.fullmatch(r"/services/data/[^/]+/sobjects/(Account|Contact|Opportunity)/(updated|deleted)/", url.path)
+        if feed:
+            data = load_data()
+            params = urllib.parse.parse_qs(url.query)
+            start, end = (datetime.fromisoformat(params[k][0]) for k in ("start", "end"))
+            result = {"latestDateCovered": end.isoformat()}
+            if feed[2] == "updated":
+                result["ids"] = [r["Id"] for r in data[feed[1]]
+                                 if start <= datetime.fromisoformat(r["LastModifiedDate"]) <= end]
+            else:
+                result["earliestDateAvailable"] = (end - timedelta(days=15)).isoformat()
+                result["deletedRecords"] = [
+                    r for r in data.get("_deleted", {}).get(feed[1], [])
+                    if start <= datetime.fromisoformat(r["deletedDate"]) <= end
+                ]
+            self._send_json(200, result)
             return
 
         # 2. SOQL Query endpoint: GET /services/data/vXX.X/query?q=...
@@ -275,6 +304,7 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Length", str(len(csv_data)))
             self.send_header("Sforce-Locator", locator)
+            self.send_header("Sforce-NumberOfRecords", str(len(records)))
             self.end_headers()
             self.wfile.write(csv_data)
             return
@@ -302,6 +332,20 @@ class MockSalesforceHandler(BaseHTTPRequestHandler):
         self._send_json(404, [{"message": "Resource not found", "errorCode": "NOT_FOUND"}])
 
     def do_DELETE(self):
+        row = re.fullmatch(r"/services/data/[^/]+/sobjects/(Account|Contact|Opportunity)/([a-zA-Z0-9]{18})", self.path)
+        if row:
+            data = load_data()
+            for record in data[row[1]]:
+                if record["Id"] == row[2]:
+                    data[row[1]].remove(record)
+                    log = data.setdefault("_deleted", {}).setdefault(row[1], [])
+                    log.append({"id": row[2], "deletedDate": datetime.now(timezone.utc).isoformat()})
+                    save_data(data)
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+            self._send_json(404, {"error": "Unknown record"})
+            return
         # Bulk API 2.0 Delete/Abort Job: DELETE /services/data/vXX.X/jobs/query/{jobId}
         bulk_del_match = re.search(r"/services/data/v[\d\.]+/jobs/query/([A-Za-z0-9_]+)$", self.path)
         if bulk_del_match:

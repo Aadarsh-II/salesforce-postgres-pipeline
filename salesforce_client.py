@@ -10,6 +10,7 @@ import csv
 import io
 import logging
 import os
+import re
 import time
 import urllib.parse
 from typing import Any, Dict, Generator, List, Optional
@@ -28,6 +29,21 @@ class SalesforceAPIError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.response_body = response_body
+
+class ReplicationWindowError(SalesforceAPIError):
+    pass
+
+
+class DataSession(requests.Session):
+    """Count data API attempts, including polling and cleanup, excluding login."""
+
+    api_requests = 0
+
+    def send(self, request, **kwargs):
+        if urllib.parse.urlsplit(request.url).path.startswith("/services/data/"):
+            self.api_requests += 1
+        return super().send(request, **kwargs)
+
 
 class SalesforceClient:
     def __init__(
@@ -60,7 +76,8 @@ class SalesforceClient:
         self.use_mock = use_mock
         self.instance_url = instance_url.rstrip("/") if instance_url else None
         self.access_token: Optional[str] = None
-        self.session = requests.Session()
+        self.session = DataSession()
+        self.source = "mock" if use_mock else None
 
     def _generate_jwt_assertion(self) -> str:
         """Generates and signs a JWT assertion using RSA private key."""
@@ -130,6 +147,14 @@ class SalesforceClient:
             )
 
         data = resp.json()
+        if not self.use_mock:
+            identity = urllib.parse.urlsplit(data.get("id", "")).path
+            if re.fullmatch(r"/id/00D[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?/005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?", identity):
+                if self.source and self.source != identity:
+                    raise SalesforceAPIError("Salesforce identity changed")
+                self.source = identity
+            elif self.source:
+                raise SalesforceAPIError("Salesforce identity unavailable")
         self.access_token = data.get("access_token")
         if not self.access_token:
             raise SalesforceAPIError("Authentication returned no access token")
@@ -142,6 +167,27 @@ class SalesforceClient:
             "Authorization": f"Bearer {self.access_token}",
         })
         logger.info(f"Authenticated successfully. Instance URL: {self.instance_url}")
+
+    def _replication(self, method, path, **kwargs):
+        url = f"{self.instance_url}/services/data/{self.api_version}/{path}"
+        response = self.session.request(method, url, timeout=60, allow_redirects=False, **kwargs)
+        if response.status_code != 200:
+            try:
+                error = response.json()[0]["errorCode"]
+            except (ValueError, IndexError, KeyError, TypeError):
+                error = None
+            if error in ("EXCEEDED_ID_LIMIT", "INVALID_REPLICATION_DATE"):
+                raise ReplicationWindowError(error)
+            raise SalesforceAPIError("Salesforce replication request failed", response.status_code)
+        return response.json()
+
+    def changes(self, name, kind, start, end):
+        params = {k: t.isoformat().replace("+00:00", "Z") for k, t in (("start", start), ("end", end))}
+        return self._replication("GET", f"sobjects/{name}/{kind}/", params=params)
+
+    def retrieve(self, name, fields, ids):
+        return self._replication("POST", f"composite/sobjects/{name}",
+                                 json={"fields": fields, "ids": ids})
 
     def account_count(self):
         url = f"{self.instance_url}/services/data/{self.api_version}/query"
@@ -269,7 +315,7 @@ class SalesforceClient:
 
         base_url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}/results"
         locator = None
-
+        seen = set()
 
         while True:
             params = {"maxRecords": max_records}
@@ -290,9 +336,13 @@ class SalesforceClient:
                 )
 
             # Parse CSV content
-            csv_text = resp.text
-            reader = csv.DictReader(io.StringIO(csv_text))
+            csv_text = resp.content.decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(csv_text), strict=True)
+            rows = 0
             for row in reader:
+                if None in row or None in row.values():
+                    raise SalesforceAPIError("Incomplete Bulk CSV row")
+                rows += 1
                 cleaned_row = {}
                 for k, v in row.items():
                     if k is None:
@@ -306,20 +356,28 @@ class SalesforceClient:
 
             # Check for next page locator
             locator = resp.headers.get("Sforce-Locator")
-            if not locator or locator == "null":
+            if not locator or locator in seen or rows != int(resp.headers.get("Sforce-NumberOfRecords", -1)):
+                raise SalesforceAPIError("Incomplete Bulk page")
+            if locator == "null":
                 break
+            seen.add(locator)
 
     def get_bulk_job_results(self, job_id: str, max_records: int = 50000):
         return list(self.iter_bulk_results(job_id, max_records))
 
-    def delete_bulk_job(self, job_id: str) -> None:
+    def delete_bulk_job(self, job_id: str, *, abort=False) -> None:
         """Deletes/aborts a Bulk API 2.0 job to free Salesforce server resources."""
         if not self.access_token:
             return
 
         url = f"{self.instance_url}/services/data/{self.api_version}/jobs/query/{job_id}"
+        if abort:
+            try:
+                self.session.patch(url, json={"state": "Aborted"}, timeout=15).raise_for_status()
+            except requests.RequestException:
+                logger.warning("Could not confirm Bulk query cancellation")
         try:
-            self.session.delete(url, timeout=15)
+            self.session.delete(url, timeout=15).raise_for_status()
         except Exception as e:
             logger.debug(f"Could not delete Bulk API job {job_id}: {e}")
 
@@ -338,7 +396,8 @@ class SalesforceClient:
         4. Cleans up job
         """
         job_id = self.create_bulk_query_job(soql)
-        start_time = time.time()
+        start_time = time.monotonic()
+        state = None
 
         try:
             while True:
@@ -352,14 +411,19 @@ class SalesforceClient:
                     err_msg = status_info.get("errorMessage") or f"Bulk job failed with state: {state}"
                     raise SalesforceAPIError(err_msg, response_body=status_info)
 
-                if time.time() - start_time > timeout:
+                if time.monotonic() - start_time > timeout:
                     raise SalesforceAPIError(f"Bulk API query timed out after {timeout}s (Job ID: {job_id})")
 
                 time.sleep(poll_interval)
 
-            yield from self.iter_bulk_results(job_id, page_size)
+            total = 0
+            for row in self.iter_bulk_results(job_id, page_size):
+                total += 1
+                yield row
+            if total != status_info.get("numberRecordsProcessed"):
+                raise SalesforceAPIError("Incomplete Bulk job")
         finally:
-            self.delete_bulk_job(job_id)
+            self.delete_bulk_job(job_id, abort=state not in ("JobComplete", "Failed", "Aborted"))
 
     def bulk_query_all(self, soql: str, poll_interval: float = 1.0, timeout: int = 300):
         return list(self.iter_bulk_query(soql, poll_interval, timeout))

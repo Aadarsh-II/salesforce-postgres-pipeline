@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import requests
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
@@ -22,10 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import inspect, select
 from sqlalchemy.engine import make_url
 
-from db import DatabaseManager, sf_sync_history
+from db import DatabaseManager, sf_sync_history, sync_costs
 from pipeline import OBJECTS, SalesforceETLPipeline
 from reconciliation import CheckUnavailable, compare_object
-from settings import SalesforceConfig, database_url
+from settings import SalesforceConfig, database_url, sync_mode
 from studio_sql import TABLES, InvalidQuery, query_rows
 
 logger = logging.getLogger("StudioServer")
@@ -104,6 +104,7 @@ class QueryRequest(BaseModel):
 
 
 class JobRunRequest(BaseModel):
+    sync_mode: Optional[Literal["full", "incremental"]] = None
     sync_accounts: bool = True
     sync_contacts: bool = True
     sync_opportunities: bool = True
@@ -173,7 +174,12 @@ def db_summary(manager):
 
 def runs(manager, limit):
     with manager.engine.connect() as conn:
-        rows = conn.execute(select(sf_sync_history).order_by(sf_sync_history.c.id.desc()).limit(limit))
+        costs = [col for col in sync_costs.c if col.name != "run_id"]
+        rows = conn.execute(
+            select(sf_sync_history, *costs)
+            .outerjoin(sync_costs, sf_sync_history.c.id == sync_costs.c.run_id)
+            .order_by(sf_sync_history.c.id.desc()).limit(limit)
+        )
         return [dict(row) for row in rows.mappings()]
 
 
@@ -195,6 +201,7 @@ def get_overview(role=Depends(authorize)):
         "salesforce": state.salesforce.model_dump(
             include={"use_mock", "use_bulk_api", "instance_url", "api_version", "auth_method"}
         ),
+        "sync_mode": sync_mode(),
         "last_sync": latest[0] if latest else None,
         "system_time": datetime.now(timezone.utc).isoformat(),
     }
@@ -329,7 +336,7 @@ jobs_lock = threading.Lock()
 active_jobs = {}
 
 
-def _run_pipeline_job(job_id, state, selected, bulk):
+def _run_pipeline_job(job_id, state, selected, bulk, mode):
     job = active_jobs[job_id]
     start = time.monotonic()
 
@@ -347,7 +354,7 @@ def _run_pipeline_job(job_id, state, selected, bulk):
 
     status, error = "FAILED", None
     try:
-        runner = SalesforceETLPipeline(use_bulk_api=bulk, config=state.salesforce, manager=state.db)
+        runner = SalesforceETLPipeline(use_bulk_api=bulk, config=state.salesforce, manager=state.db, mode=mode)
         metrics = runner.run(objects=selected, progress=progress)
         progress("5. COMPLETED", "Sync completed", metrics)
         status = "SUCCESS"
@@ -386,7 +393,7 @@ def run_job(req: JobRunRequest, background_tasks: BackgroundTasks):
             logs=[],
             started_at=datetime.now(timezone.utc).isoformat(),
         )
-    background_tasks.add_task(_run_pipeline_job, job_id, state, selected, req.use_bulk_api)
+    background_tasks.add_task(_run_pipeline_job, job_id, state, selected, req.use_bulk_api, req.sync_mode)
     return {"job_id": job_id, "status": "RUNNING"}
 
 

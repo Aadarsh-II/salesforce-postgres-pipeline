@@ -8,6 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from salesforce_client import SalesforceClient
 
 
+def sync_mode(mode=None):
+    value = mode if mode is not None else os.getenv("SYNC_MODE", "full")
+    if value not in ("full", "incremental"):
+        raise ValueError("SYNC_MODE must be full or incremental")
+    return value
+
+
 def database_url():
     return os.getenv(
         "DATABASE_URL", "postgresql+psycopg2://postgres:postgres@localhost:5432/salesforce_crm"

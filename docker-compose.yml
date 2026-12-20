@@ -50,6 +50,7 @@ services:
       - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
       - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
       - USE_BULK_API=${USE_BULK_API:-false}
+      - SYNC_MODE=${SYNC_MODE:-full}
       - BATCH_SIZE=${BATCH_SIZE:-200}
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
       - AUTH_METHOD=${AUTH_METHOD:-password}
@@ -89,6 +90,7 @@ services:
       - USE_MOCK_SALESFORCE=${USE_MOCK_SALESFORCE:-true}
       - SALESFORCE_INSTANCE_URL=http://mock-salesforce:8001
       - USE_BULK_API=${USE_BULK_API:-false}
+      - SYNC_MODE=${SYNC_MODE:-full}
       - BATCH_SIZE=${BATCH_SIZE:-200}
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-salesforce_crm}
       - AUTH_METHOD=${AUTH_METHOD:-password}

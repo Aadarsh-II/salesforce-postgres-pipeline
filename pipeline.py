@@ -26,7 +26,8 @@ from db import (
     sf_contacts,
     sf_opportunities,
 )
-from settings import SalesforceConfig, database_url
+from incremental import replicate
+from settings import SalesforceConfig, database_url, sync_mode
 from webhook import WebhookNotifier
 
 logging.basicConfig(
@@ -120,8 +121,9 @@ OBJECTS = {
 
 
 class SalesforceETLPipeline:
-    def __init__(self, use_bulk_api: Optional[bool] = None, *, config=None, manager=None):
+    def __init__(self, use_bulk_api: Optional[bool] = None, *, config=None, manager=None, mode=None):
         config = config or SalesforceConfig.from_env()
+        self.mode = sync_mode(mode)
         self.use_bulk_api = config.use_bulk_api if use_bulk_api is None else use_bulk_api
         self.sf_client = config.client()
         self.db_manager = manager or DatabaseManager(database_url())
@@ -130,23 +132,60 @@ class SalesforceETLPipeline:
         if not 1 <= self.batch_size <= 1000:
             raise ValueError("BATCH_SIZE must be between 1 and 1000")
 
-    def _sync(self, key, metrics, progress, run_id):
+    def _sync(self, key, metrics, costs, progress, run_id):
         name, table, transform, fields = OBJECTS[key]
-        soql = f"SELECT {fields}, CreatedDate, LastModifiedDate FROM {name}"
-        if self.use_bulk_api:
-            source = self.sf_client.iter_bulk_query(soql, page_size=self.batch_size)
-        else:
-            source = self.sf_client.query(soql)
+        fields += ", CreatedDate, LastModifiedDate"
+        incremental = self.mode == "incremental"
 
-        with closing(source):
-            while batch := list(islice(source, self.batch_size)):
+        def load(source):
+            def records():
+                for row in source:
+                    costs["downloaded"] += 1
+                    yield transform(row)
+
+            rows = records()
+            while batch := list(islice(rows, self.batch_size)):
                 accepted, changes = self.db_manager.upsert_records_with_history(
-                    table, name, [transform(r) for r in batch], run_id=run_id, counter=f"{key}_synced"
+                    table,
+                    name,
+                    batch,
+                    run_id=run_id,
+                    counter=f"{key}_synced",
+                    costs=costs,
+                    incremental=incremental,
                 )
-                # A batch contributes to the run only after both writes commit.
                 metrics[f"{key}_synced"] += accepted
                 metrics["history_changes_logged"] += changes
                 progress("3. EXTRACTION & LOAD", f"{name}: {accepted} synced, {changes} changes")
+
+        def describe(mode):
+            modes = costs["sync_mode"].split(", ") if costs["sync_mode"] else []
+            if mode not in modes:
+                costs["sync_mode"] = ", ".join([*modes, mode])
+            progress("3. EXTRACTION & LOAD", f"{name}: {mode}")
+
+        if incremental:
+            replicate(
+                self.db_manager,
+                self.sf_client,
+                run_id,
+                name,
+                table,
+                fields.split(", "),
+                load,
+                costs,
+                describe,
+            )
+            return
+        describe("full Bulk" if self.use_bulk_api else "full REST")
+        soql = f"SELECT {fields} FROM {name}"
+        source = (
+            self.sf_client.iter_bulk_query(soql, page_size=self.batch_size)
+            if self.use_bulk_api
+            else self.sf_client.query(soql)
+        )
+        with closing(source):
+            load(source)
 
     def run(self, *, objects=None, progress=None):
         selected = tuple(OBJECTS if objects is None else objects)
@@ -156,22 +195,37 @@ class SalesforceETLPipeline:
         metrics = {f"{k}_synced": 0 for k in OBJECTS}
         metrics["history_changes_logged"] = 0
 
+        self.sf_client.session.api_requests = 0
+        costs = dict(
+            sync_mode="",
+            api_requests=0,
+            downloaded=0,
+            changed=0,
+            skipped=0,
+            deletions=0,
+            deletion_gap=False,
+        )
+
         def report(step, message):
             logger.info(message)
             if progress:
-                progress(step, message, dict(metrics))
+                progress(
+                    step, message, metrics | costs | {"api_requests": self.sf_client.session.api_requests}
+                )
 
         run_id = None
 
         def record(status, error=None):
             completed = datetime.now(timezone.utc)
+            costs["api_requests"] = self.sf_client.session.api_requests
+            costs["sync_mode"] = costs["sync_mode"] or self.mode
             self.db_manager.log_sync_run(
-                status, started, completed, error_message=error, run_id=run_id, **metrics
+                status, started, completed, error_message=error, run_id=run_id, costs=costs, **metrics
             )
 
         def notify(status, error=None):
             result = dict(
-                metrics,
+                metrics | costs,
                 status=status,
                 duration_seconds=(datetime.now(timezone.utc) - started).total_seconds(),
             )
@@ -184,15 +238,16 @@ class SalesforceETLPipeline:
         try:
             report("1. SCHEMA INIT", "Checking database schema")
             self.db_manager.init_schema()
-            run_id = self.db_manager.log_sync_run("RUNNING", started, None)
+            run_id = self.db_manager.log_sync_run("RUNNING", started, None, claim=True)
             report("2. AUTHENTICATION", "Authenticating Salesforce client")
             self.sf_client.authenticate()
+            if not self.sf_client.source:
+                raise ValueError("Salesforce identity required")
+            self.db_manager.bind_source(run_id, self.sf_client.source)
             for key in selected:
-                report(
-                    "3. EXTRACTION & LOAD",
-                    f"Loading {key} via {'Bulk' if self.use_bulk_api else 'REST'}",
-                )
-                self._sync(key, metrics, report, run_id)
+                self._sync(key, metrics, costs, report, run_id)
+            if costs["deletion_gap"]:
+                report("4. AUDIT & LOGGING", "Deletion history gap. Review retained database records.")
             report("4. AUDIT & LOGGING", "Recording committed totals")
             record("SUCCESS")
         except Exception as exc:
